@@ -12,13 +12,12 @@ A Home Assistant integration for your electricity plan: set your prices, extras 
 - **Your day** shows both lanes on one scrollable timeline with a Now marker; **Right now** shows only what applies at this moment.
 - Prices in c/kWh (`30.8`, `30.8c` and `$0.308` all work).
 - **Battery tab**: "Follow my prices" (charge when buying is cheapest, use the battery when dearest, optionally also export during your top-up window) or your own charge, use and export windows, with a blackout reserve and a charge style per window.
-- **Several systems**: add the integration again for each house, site or inverter (Settings > Devices & services > Add integration > Energy Planner). Each system has its own plans, sensors and Energy dashboard prices, all running at the same time. Switch between them with the chips at the top of the editor; the dashboard card has a System picker.
-- **Several plans per system**: tap the plan name to keep more than one (your current tariff, the one for the house you're moving to). Only one is in use; the sensors, Energy dashboard and card all follow it, so nothing else needs re-pointing. Pick a day to switch over automatically, or switch now. The `select.energy_planner_active_plan` entity switches plans from a dashboard or an automation (its options are plan names, so renaming a plan changes the option an automation must use).
+- **Any number of plans, all live at once**: each plan is its own device with its own sensors, so two houses, two inverters or the place you're moving to each have their own buy and sell price. Point the Energy dashboard, a card or an automation at the plan you want; nothing needs "activating". Add, copy, rename and delete plans from the editor (tap the plan name) or from Settings > Devices & services > Energy Planner > Add plan.
 - Plans saved by older versions are converted automatically (a copy of the old plan is kept in `.storage`).
 
-**A dashboard card** (`custom:energy-planner-card`): Right now, your day, and what the battery should be doing. Options: `show_strip`, `show_battery`.
+**A dashboard card** (`custom:energy-planner-card`): Right now, your day, and what the battery should be doing. Options: `device` (which plan; empty means the first), `show_strip`, `show_battery`.
 
-**Entities**
+**Entities** (one set per plan; the ids start with the plan's name, e.g. `sensor.globird_zerohero_buy_price`. The first plan keeps the `energy_planner_` ids an older version gave it)
 | Entity | What it is |
 |---|---|
 | `sensor.energy_planner_buy_price` | What you pay per kWh right now (currency/kWh) |
@@ -27,7 +26,6 @@ A Home Assistant integration for your electricity plan: set your prices, extras 
 | `sensor.energy_planner_next_price_change` | Timestamp of the next buy or sell change |
 | `sensor.energy_planner_battery_plan` | `charge`, `use`, `export` or `hold`, with target, reserve, style, power limit and end time |
 | `sensor.energy_planner_daily_supply_charge` | Your daily supply charge |
-| `select.energy_planner_active_plan` | Which plan is in use (change it to switch; scheduled switches are an attribute) |
 | `binary_sensor.energy_planner_free_power` | On while buying power is free |
 | `binary_sensor.energy_planner_credit_window` | On during your credit window |
 | `binary_sensor.energy_planner_export_top_up` | On while an export top-up window is open and still paying (kWh left as an attribute) |

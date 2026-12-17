@@ -1,17 +1,23 @@
-"""Multi-plan logic in the Planner, with Home Assistant stubbed out.  Run: python3 -I tests/test_planner.py"""
+"""Plans as subentries: setup, migration from one plan, add/copy/rename/delete, lookups.
+
+Home Assistant is replaced by small fakes, so this runs without it:  python3 -I tests/test_planner.py
+"""
+from __future__ import annotations
+
 import asyncio
 import sys
 import types
-from datetime import date, datetime
+import uuid
+from datetime import datetime
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 
 def _stub(name, **attrs):
-    m = types.ModuleType(name)
+    m = sys.modules.get(name) or types.ModuleType(name)
     m.__dict__.update(attrs)
     sys.modules[name] = m
     return m
@@ -21,133 +27,248 @@ class HAError(Exception):
     pass
 
 
-for n in ("homeassistant", "homeassistant.components", "homeassistant.components.http", "homeassistant.helpers",
-          "homeassistant.helpers.dispatcher", "homeassistant.helpers.device_registry", "homeassistant.helpers.event", "homeassistant.helpers.storage",
-          "homeassistant.loader", "homeassistant.util", "homeassistant.config_entries"):
-    _stub(n, **{k: MagicMock() for k in (
-        "frontend", "panel_custom", "websocket_api", "StaticPathConfig", "ConfigEntry", "async_dispatcher_send",
-        "async_track_time_change", "Store", "async_get_integration", "dt")})
-sys.modules["homeassistant.helpers"].device_registry = sys.modules["homeassistant.helpers.device_registry"]
-_stub("homeassistant.core", HomeAssistant=object, callback=lambda f: f)
-_stub("homeassistant.exceptions", HomeAssistantError=HAError)
-_stub("voluptuous", Required=lambda *a, **k: a[0], Optional=lambda *a, **k: a[0], Any=lambda *a: None)
-import homeassistant.util as hu  # noqa: E402
-hu.dt = MagicMock(now=lambda: datetime(2027, 1, 10, 9, 0), as_local=lambda d: d)
-sys.modules["homeassistant.util.dt"] = hu.dt
-_stub("homeassistant.components", frontend=MagicMock(), panel_custom=MagicMock(), websocket_api=MagicMock())
+class ConfigSubentry:
+    def __init__(self, *, data, subentry_type, title, unique_id, subentry_id=None):
+        self.data, self.subentry_type, self.title, self.unique_id = data, subentry_type, title, unique_id
+        self.subentry_id = subentry_id or uuid.uuid4().hex
 
-from custom_components.energy_planner import Planner, tariff  # noqa: E402
+
+def replace(sub, **kw):
+    return ConfigSubentry(**{**sub.__dict__, **kw})
+
+
+STORES: dict[str, object] = {}
 
 
 class Store:
-    saved = None
+    def __init__(self, hass, version, key):
+        self.key = key
+
+    async def async_load(self):
+        return STORES.get(self.key)
 
     async def async_save(self, data):
-        Store.saved = data
+        import copy
+        STORES[self.key] = copy.deepcopy(data)
+
+    async def async_remove(self):
+        STORES.pop(self.key, None)
 
 
-def make(title="Home", entry_id="e1", hass=None):
-    hass = hass or MagicMock()
+REG = {}  # (domain, unique_id) -> entity_id
+
+
+class EntityRegistry:
+    def async_get_entity_id(self, domain, platform, unique_id):
+        return REG.get(unique_id)
+
+
+DEVICES = {}
+
+
+class DeviceRegistry:
+    def async_get(self, device_id):
+        return DEVICES.get(device_id)
+
+
+_stub("homeassistant")
+_stub("homeassistant.components", frontend=MagicMock(), panel_custom=MagicMock(async_register_panel=AsyncMock()), websocket_api=MagicMock())
+_stub("homeassistant.components.http", StaticPathConfig=MagicMock())
+_stub("homeassistant.config_entries", ConfigEntry=object, ConfigSubentry=ConfigSubentry)
+_stub("homeassistant.core", HomeAssistant=object, callback=lambda f: f)
+_stub("homeassistant.exceptions", HomeAssistantError=HAError)
+dr = _stub("homeassistant.helpers.device_registry", async_get=lambda hass: DeviceRegistry())
+er = _stub("homeassistant.helpers.entity_registry", async_get=lambda hass: EntityRegistry())
+_stub("homeassistant.helpers", device_registry=dr, entity_registry=er)
+_stub("homeassistant.helpers.dispatcher", async_dispatcher_send=lambda *a: None)
+_stub("homeassistant.helpers.event", async_track_time_change=lambda *a, **k: (lambda: None))
+_stub("homeassistant.helpers.storage", Store=Store)
+_stub("homeassistant.loader", async_get_integration=AsyncMock())
+dt = MagicMock(now=lambda: datetime(2027, 1, 10, 9, 0), as_local=lambda d: d)
+_stub("homeassistant.util", dt=dt)
+_stub("voluptuous", Required=lambda *a, **k: a[0], Optional=lambda *a, **k: a[0], Any=lambda *a: None)
+
+import custom_components.energy_planner as ep  # noqa: E402
+from custom_components.energy_planner import DOMAIN, tariff  # noqa: E402
+
+
+class Entry:
+    def __init__(self, version=2, subentries=()):
+        self.entry_id = "ENTRY"
+        self.version = version
+        self.data = {"currency": "AUD"}
+        self.options = {}
+        self.subentries = {s.subentry_id: s for s in subentries}
+
+    def get_subentries_of_type(self, t):
+        return [s for s in self.subentries.values() if s.subentry_type == t]
+
+    def async_on_unload(self, f):
+        pass
+
+    def add_update_listener(self, f):
+        return lambda: None
+
+
+class ConfigEntries:
+    """Just enough of hass.config_entries: subentry changes, and reload re-running setup."""
+
+    def __init__(self, hass, entry):
+        self.hass, self.entry = hass, entry
+
+    def async_add_subentry(self, entry, sub):
+        entry.subentries[sub.subentry_id] = sub
+        return True
+
+    def async_remove_subentry(self, entry, sid):
+        entry.subentries.pop(sid)
+        return True
+
+    def async_update_subentry(self, entry, sub, *, title):
+        entry.subentries[sub.subentry_id] = replace(sub, title=title)
+        return True
+
+    def async_update_entry(self, entry, *, version):
+        entry.version = version
+
+    async def async_unload_platforms(self, entry, platforms):
+        return True
+
+    async def async_forward_entry_setups(self, entry, platforms):
+        return None
+
+    async def async_reload(self, entry_id):
+        await ep.async_unload_entry(self.hass, self.entry)
+        await ep.async_setup_entry(self.hass, self.entry)
+
+
+def boot(entry):
+    hass = MagicMock()
+    hass.data = {DOMAIN: {"js_url": "/x.js"}}
     hass.states.get.return_value = None
     hass.config.time_zone = "Australia/Melbourne"
-    data = {"active": "main", "plans": [{"id": "main", "plan": tariff.globird_zerohero(), "start_on": None}]}
-    return Planner(hass, Store(), data, "AUD", entry_id, title)
+    hass.config_entries = ConfigEntries(hass, entry)
+    return hass
 
 
 def run(c):
     return asyncio.run(c)
 
 
-def test_create_unique_and_copy():
-    p = make()
-    a = run(p.async_create("zerohero", None, None))
-    assert p.items[a]["plan"]["name"] != p.items["main"]["plan"]["name"], "names stay unique"
-    b = run(p.async_create(None, "main", None))
-    assert p.items[b]["plan"]["buy"] == p.items["main"]["plan"]["buy"] and p.items[b]["plan"] is not p.items["main"]["plan"]
-    c = run(p.async_create(None, None, "Blank"))
-    assert len(p.items) == 4 and p.active == "main"
-    assert len(Store.saved["plans"]) == 4 and Store.saved["active"] == "main"
+def fresh(template="globird_zerohero"):
+    STORES.clear()
+    sub = ConfigSubentry(data={"template": template}, subentry_type="plan", title="GloBird ZeroHero", unique_id=None)
+    entry = Entry(subentries=[sub])
+    hass = boot(entry)
+    run(ep.async_setup_entry(hass, entry))
+    return hass, entry
 
 
-def test_save_other_plan_does_not_touch_active():
-    p = make()
-    b = run(p.async_create(None, None, "New house"))
-    plan = p.items[b]["plan"]
-    plan["buy"]["base"]["price"] = 0.2
-    run(p.async_save(plan, b))
-    assert p.items[b]["plan"]["buy"]["base"]["price"] == 0.2
-    assert p.plan["buy"]["base"]["price"] == 0.319
-    plan["name"] = p.items["main"]["plan"]["name"]
-    run(p.async_save(plan, b))
-    assert p.items[b]["plan"]["name"].endswith("(2)")
+def hub(hass):
+    return ep._hub(hass)
 
 
-def test_activate_delete_rules():
-    p = make()
-    b = run(p.async_create(None, None, "New house"))
+def test_new_install_has_one_plan_from_the_template():
+    hass, entry = fresh()
+    h = hub(hass)
+    (p,) = h.planners.values()
+    assert p.plan["buy"]["base"]["price"] == 0.319 and p.prefix == p.plan_id
+    assert list(STORES["energy_planner.plans"]["plans"]) == [p.plan_id]
+
+
+def test_migration_keeps_the_old_entity_ids():
+    STORES.clear()
+    old = tariff.globird_zerohero()
+    old["buy"]["base"]["price"] = 0.3
+    STORES["energy_planner.plan"] = old
+    entry = Entry(version=1)
+    hass = boot(entry)
+    assert run(ep.async_migrate_entry(hass, entry)) and entry.version == 2
+    run(ep.async_setup_entry(hass, entry))
+    (p,) = hub(hass).planners.values()
+    assert p.prefix == "ENTRY", "the first plan keeps unique ids like ENTRY_import_price, so its entity ids stay"
+    assert p.plan["buy"]["base"]["price"] == 0.3 and p.title == "GloBird ZeroHero"
+
+
+def test_unlimited_plans_each_with_their_own_sensors():
+    hass, entry = fresh()
+    ids = [run(hub(hass).async_create("blank", None, None)) for _ in range(5)]
+    h = hub(hass)
+    assert len(h.planners) == 6 and len(set(p.prefix for p in h.planners.values())) == 6
+    assert len({p.title for p in h.planners.values()}) == 6, "names stay unique: New plan, New plan (2)..."
+    assert all(h.planners[i].plan["buy"]["rates"] == [] for i in ids)
+
+
+def test_copy_and_independent_edits():
+    hass, entry = fresh()
+    first = next(iter(hub(hass).planners))
+    c = run(hub(hass).async_create(None, first, None))
+    h = hub(hass)
+    assert h.planners[c].title == "GloBird ZeroHero copy" and h.planners[c].plan["buy"] == h.planners[first].plan["buy"]
+    plan = h.planners[c].plan
+    plan["buy"]["base"]["price"] = 0.25
+    run(h.async_save(c, plan))
+    h = hub(hass)
+    assert h.planners[c].plan["buy"]["base"]["price"] == 0.25 and h.planners[first].plan["buy"]["base"]["price"] == 0.319
+
+
+def test_rename_follows_to_the_device_and_survives_reload():
+    hass, entry = fresh()
+    pid = next(iter(hub(hass).planners))
+    plan = hub(hass).planners[pid].plan
+    plan["name"] = "New house"
+    run(hub(hass).async_save(pid, plan))
+    assert entry.subentries[pid].title == "New house" and hub(hass).planners[pid].title == "New house"
+    other = run(hub(hass).async_create("blank", None, "New house"))
+    assert hub(hass).planners[other].title == "New house (2)"
+
+
+def test_delete_rules():
+    hass, entry = fresh()
+    first = next(iter(hub(hass).planners))
     try:
-        run(p.async_delete("main")); assert False
+        run(hub(hass).async_delete(first)); assert False, "the last plan can't go"
     except HAError:
         pass
-    run(p.async_activate(b))
-    assert p.active == b and p.snap["price"]["buy"]["price"] == 0 or True
-    run(p.async_delete("main"))
-    assert list(p.items) == [b]
-    try:
-        run(p.async_delete(b)); assert False
-    except HAError:
-        pass
+    other = run(hub(hass).async_create("blank", None, None))
+    run(hub(hass).async_delete(first))
+    assert list(hub(hass).planners) == [other] and list(STORES["energy_planner.plans"]["plans"]) == [other]
 
 
-def test_schedule_and_due():
-    p = make()
-    b = run(p.async_create(None, None, "New house"))
-    run(p.async_schedule(b, "2027-02-01"))
-    assert p._due(date(2027, 1, 31)) is None and p._due(date(2027, 2, 1)) == b and p._due(date(2027, 3, 1)) == b
-    run(p.async_activate(b))
-    assert p.items[b]["start_on"] is None and p._due(date(2027, 3, 1)) is None
-    try:
-        run(p.async_schedule(b, "2027-02-30")); assert False
-    except HAError:
-        pass
-    try:
-        run(p.async_schedule(b, "2027-04-01")); assert False  # already in use
-    except HAError:
-        pass
+def test_lookup_never_falls_back_to_another_plan():
+    hass, entry = fresh()
+    h = hub(hass)
+    pid = next(iter(h.planners))
+    assert h.get() is h.planners[pid] and h.get(pid) is h.planners[pid]
+    assert h.get("gone") is None and h.get(None, "no-device") is None
+    DEVICES["dev1"] = MagicMock(identifiers={(DOMAIN, h.planners[pid].prefix)})
+    assert h.get(None, "dev1") is h.planners[pid]
 
 
-def test_activation_settles_all_past_dates():
-    p = make()
-    a = run(p.async_create(None, None, "A")); b = run(p.async_create(None, None, "B"))
-    p.items[a]["start_on"] = "2027-01-02"; p.items[b]["start_on"] = "2027-01-05"  # both passed (today is 10 Jan)
-    assert p._due(date(2027, 1, 10)) == b
-    run(p.async_activate(b))
-    assert p.items[a]["start_on"] is None and p._due(date(2027, 1, 10)) is None
+def test_payload_lists_plans_and_their_sensors():
+    hass, entry = fresh()
+    h = hub(hass)
+    pid = next(iter(h.planners))
+    REG[f"{h.planners[pid].prefix}_import_price"] = "sensor.globird_zerohero_buy_price"
+    r = h.payload(h.planners[pid])
+    assert r["plan_id"] == pid and r["plans"][0]["entities"]["buy"] == "sensor.globird_zerohero_buy_price"
+    assert "active" not in r, "no plan is 'the active one'"
 
 
-def test_payload_views():
-    p = make()
-    b = run(p.async_create(None, None, "New house"))
-    r = p.payload(b)
-    assert r["plan_id"] == b and r["active"] == "main" and r["plan"]["name"] == "New house" and r["caps"] == {}
-    assert [x["active"] for x in r["plans"]] == [True, False]
-    assert p.payload("nope")["plan_id"] == "main"
-    assert p.payload()["plan"]["name"] == p.plan["name"]
-
-
-
-def test_two_systems_are_independent():
-    from custom_components.energy_planner import DOMAIN, _planner
-    hass = MagicMock(); hass.data = {DOMAIN: {}}
-    a, b = make("Home", "e1", hass), make("Rental", "e2", hass)
-    hass.data[DOMAIN] = {"e1": a, "e2": b}
-    run(b.async_create(None, None, "Winter"))
-    assert len(a.items) == 1 and len(b.items) == 2, "each system keeps its own plans"
-    run(b.async_activate(next(i for i in b.items if i != "main")))
-    assert a.active == "main" and b.active != "main"
-    assert _planner(hass, {"entry_id": "e2"}) is b and _planner(hass, {}) is a and _planner(hass, {"entry_id": "zzz"}) is None
-    r = a.payload()
-    assert r["entry_id"] == "e1" and [x["title"] for x in r["sites"]] == ["Home", "Rental"]
+def test_settings_changes_reload_but_our_own_do_not_twice():
+    hass, entry = fresh()
+    h = hub(hass)
+    reloads = []
+    hass.config_entries.async_reload = AsyncMock(side_effect=lambda i: reloads.append(i))
+    run(ep._entry_changed(hass, entry))
+    assert reloads == [], "nothing changed"
+    sub = ConfigSubentry(data={"template": "blank"}, subentry_type="plan", title="From settings", unique_id=None)
+    entry.subentries[sub.subentry_id] = sub
+    run(ep._entry_changed(hass, entry))
+    assert reloads == ["ENTRY"], "a plan added in Settings reloads"
+    h.self_reload = True
+    run(ep._entry_changed(hass, entry))
+    assert reloads == ["ENTRY"], "our own change already reloads"
 
 
 if __name__ == "__main__":

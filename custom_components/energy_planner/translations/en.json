@@ -3,20 +3,18 @@
     "step": {
       "user": {
         "title": "Energy Planner",
-        "description": "Pick a starting point. Each system gets its own plans and sensors. You can change everything afterwards in the Energy Planner editor.",
+        "description": "Pick a starting point for your first plan. Add as many more plans as you like later, each with its own sensors.",
         "data": {
           "template": "Starting plan",
-          "currency": "Currency",
-          "name": "Name"
+          "currency": "Currency"
         },
         "data_description": {
-          "currency": "Used for prices and the unit shown on the sensors. Pick the one on your bill.",
-          "name": "For a house, site or inverter. Add the integration again for each extra system, each with its own plans."
+          "currency": "Used for prices and the unit shown on the sensors. Pick the one on your bill."
         }
       }
     },
     "abort": {
-      "already_configured": "Energy Planner is already set up."
+      "already_configured": "Energy Planner is already set up. Add more plans from its page."
     }
   },
   "options": {
@@ -83,10 +81,33 @@
       "export_top_up": {
         "name": "Export top-up"
       }
-    },
-    "select": {
-      "active_plan": {
-        "name": "Active plan"
+    }
+  },
+  "config_subentries": {
+    "plan": {
+      "entry_type": "Plan",
+      "initiate_flow": {
+        "user": "Add plan",
+        "reconfigure": "Rename plan"
+      },
+      "step": {
+        "user": {
+          "title": "Add a plan",
+          "description": "Each plan gets its own device and sensors (buy price, sell price, battery plan...). Point the Energy dashboard or an automation at the plan you want. Edit the prices in the Energy Planner editor.",
+          "data": {
+            "name": "Name",
+            "template": "Start from"
+          }
+        },
+        "reconfigure": {
+          "title": "Rename plan",
+          "data": {
+            "name": "Name"
+          }
+        }
+      },
+      "abort": {
+        "reconfigure_successful": "Plan renamed."
       }
     }
   }

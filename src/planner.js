@@ -31,7 +31,8 @@ class EnergyPlannerPanel extends HTMLElement {
   _menu() { const m = this.shadowRoot.querySelector("ha-menu-button"); if (m) { m.hass = this._hass; m.narrow = this._narrow; } }
   async _load() {
     let r;
-    try { r = await this._hass.callWS({ type: "energy_planner/get", entry_id: this._entry }); this._entry = r.entry_id; }
+    const want = new URLSearchParams(location.search).get("plan");   // the device page's "Visit" link names a plan
+    try { r = await this._hass.callWS({ type: "energy_planner/get", ...(want ? { plan_id: want } : {}) }).catch(() => this._hass.callWS({ type: "energy_planner/get" })); }
     catch (e) { this.shadowRoot.innerHTML = `<style>${CSS}</style><div class="topbar"><ha-menu-button></ha-menu-button><h1>Energy Planner</h1></div><div class="err">Energy Planner isn't set up. Add the integration in Settings → Devices &amp; services.</div>`; this._menu(); return; }
     this.shadowRoot.innerHTML = `<style>${CSS}</style>
       <div class="topbar"><ha-menu-button></ha-menu-button><h1>Energy Planner</h1></div>
@@ -42,10 +43,8 @@ class EnergyPlannerPanel extends HTMLElement {
     this.setAttribute("data-theme", themeFor(this));
     this._ed = mountEditor(this.shadowRoot, {
       hass: () => this._hass,
-      save: (plan, plan_id) => this._hass.callWS({ type: "energy_planner/save", plan, plan_id, entry_id: this._entry }),
-      op: (type, data) => this._hass.callWS({ type: "energy_planner/" + type, entry_id: this._entry, ...data }),
-      site: async (id) => { this._entry = id; return this._hass.callWS({ type: "energy_planner/get", entry_id: id }); },
-      addSite: () => { history.pushState(null, "", "/config/integrations/dashboard/add?domain=energy_planner"); window.dispatchEvent(new CustomEvent("location-changed")); },
+      save: (plan, plan_id) => this._hass.callWS({ type: "energy_planner/save", plan, plan_id }),
+      op: (type, data) => this._hass.callWS({ type: "energy_planner/" + type, ...data }),
       open: () => {},
     }, false);
     this._ed.setData(r, false);
@@ -54,7 +53,7 @@ class EnergyPlannerPanel extends HTMLElement {
     if (!this._ed || !this._hass) return;
     this.setAttribute("data-theme", themeFor(this));
     this._ed.tick();
-    try { const r = await this._hass.callWS({ type: "energy_planner/get", plan_id: this._ed.cur(), entry_id: this._entry }); this._ed.setCaps(r.caps, r); } catch (e) { /* offline: try again next time */ }
+    try { const r = await this._hass.callWS({ type: "energy_planner/get", plan_id: this._ed.cur() }); this._ed.setCaps(r.caps, r); } catch (e) { /* offline: try again next time */ }
   }
 }
 
@@ -65,7 +64,7 @@ class EnergyPlannerCard extends HTMLElement {
   static getConfigForm() {
     return {
       schema: [{ name: "device", selector: { device: { integration: "energy_planner" } } }, { name: "show_strip", selector: { boolean: {} } }, { name: "show_battery", selector: { boolean: {} } }],
-      computeLabel: (s) => ({ device: "System (leave empty for the first one)", show_strip: "Show today's price strip", show_battery: "Show battery line" }[s.name]),
+      computeLabel: (s) => ({ device: "Plan (leave empty for the first one)", show_strip: "Show today's price strip", show_battery: "Show battery line" }[s.name]),
     };
   }
   setConfig(config) { this._config = { show_strip: true, show_battery: true, ...config }; if (this._hass) this._load(); else if (this._ed) this._ed.card(this._config); }

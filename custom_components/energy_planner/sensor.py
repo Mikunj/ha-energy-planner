@@ -6,19 +6,20 @@ from typing import Any
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import tariff
 from .const import DOMAIN
 from .entity import PlannerEntity
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
-    p = hass.data[DOMAIN][entry.entry_id]
-    e = entry.entry_id
-    async_add_entities(
-        [BuyPrice(p, e), SellPrice(p, e), BuyPeriod(p, e), SellPeriod(p, e), NextChange(p, e), BatteryPlan(p, e), SupplyCharge(p, e)]
-    )
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback) -> None:
+    for p in hass.data[DOMAIN][entry.entry_id].planners.values():  # one set per plan, on that plan's device
+        e = p.prefix
+        async_add_entities(
+            [BuyPrice(p, e), SellPrice(p, e), BuyPeriod(p, e), SellPeriod(p, e), NextChange(p, e), BatteryPlan(p, e), SupplyCharge(p, e)],
+            config_subentry_id=p.plan_id,
+        )
 
 
 def _iso(d) -> str | None:

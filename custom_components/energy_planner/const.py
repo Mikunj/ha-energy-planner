@@ -14,7 +14,9 @@ CONF_TEMPLATE = "template"
 CONF_CURRENCY = "currency"
 CONF_SIDEBAR = "show_sidebar"
 CONF_NAME = "name"
-CONF_SITE = "site"  # set on systems added after the first: they get their own storage file
+CONF_COPY_FROM = "copy_from"
+CONF_LEGACY = "legacy"  # the plan an older version made: keeps the entity ids it already had
+SUBENTRY_PLAN = "plan"
 
 # Shown first in the currency picker. Any other ISO 4217 code can be typed in.
 COMMON_CURRENCIES = [

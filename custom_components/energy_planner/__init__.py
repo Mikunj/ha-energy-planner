@@ -1,21 +1,27 @@
-"""Energy Planner: a tariff and battery schedule you edit in a friendly UI."""
+"""Energy Planner: tariff and battery plans you edit in a friendly UI.
+
+Every plan is a config subentry with its own device and its own sensors, so any number of plans can be in use at
+once (two houses, two inverters, the place you're moving to) and each Energy dashboard or automation points at the
+plan it wants. The plan details live in one storage file, keyed by subentry id; the subentry holds the name.
+"""
 from __future__ import annotations
 
 import copy
 import logging
-import uuid
-from datetime import date, datetime
+from datetime import datetime
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 import voluptuous as vol
 
 from homeassistant.components import frontend, panel_custom, websocket_api
 from homeassistant.components.http import StaticPathConfig
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigSubentry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_change
 from homeassistant.helpers.storage import Store
@@ -24,64 +30,59 @@ from homeassistant.util import dt as dt_util
 
 from . import tariff
 from .const import (
+    CONF_COPY_FROM,
     CONF_CURRENCY,
+    CONF_LEGACY,
     CONF_SIDEBAR,
     CONF_TEMPLATE,
     DOMAIN,
     JS_FILE,
-    CONF_SITE,
     PANEL_ICON,
     PANEL_TITLE,
     PANEL_URL,
+    PLANS_KEY,
     SIGNAL_UPDATE,
     STATIC_URL,
-    PLANS_KEY,
     STORAGE_KEY,
     STORAGE_VERSION,
+    SUBENTRY_PLAN,
 )
 
 _LOGGER = logging.getLogger(__name__)
-PLATFORMS = ["sensor", "binary_sensor", "select"]
+PLATFORMS = ["sensor", "binary_sensor"]
 _JS_URL = "js_url"  # key in hass.data[DOMAIN]
 
 
-class Planner:
-    """Holds your plans (one is in use) and works out what is happening right now."""
+def unique_name(name: str | None, taken: set[str]) -> str:
+    name = (name or "My plan").strip() or "My plan"
+    out, n = name, 2
+    while out in taken:
+        out, n = f"{name} ({n})", n + 1
+    return out
 
-    def __init__(self, hass: HomeAssistant, store: Store, data: dict[str, Any], currency: str, entry_id: str = "", title: str = PANEL_TITLE) -> None:
+
+class Planner:
+    """One plan: works out what is happening right now. Its entities live on their own device."""
+
+    def __init__(self, hass: HomeAssistant, plan_id: str, prefix: str, plan: dict[str, Any], currency: str) -> None:
         self.hass = hass
-        self.entry_id = entry_id
-        self.title = title
-        self._store = store
-        # id -> {"plan": {...}, "start_on": "YYYY-MM-DD" | None}, in the order they were made
-        self.items: dict[str, dict[str, Any]] = {i["id"]: {"plan": i["plan"], "start_on": i.get("start_on")} for i in data["plans"]}
-        self.active: str = data["active"] if data["active"] in self.items else next(iter(self.items))
+        self.plan_id = plan_id  # the subentry id
+        self.prefix = prefix  # unique-id and device prefix (the config entry id for the plan an older version made)
+        self.plan = plan
         self.currency = currency
         self.snap: dict[str, Any] = {}
-        self._unsub = None
         # Export top-ups with a kWh cap: the meter reading when each window opened, and the kWh used so far.
         self._cap_base: dict[str, float] = {}
         self.caps: dict[str, dict[str, Any]] = {}
         self.refresh()
 
     @property
-    def signal(self) -> str:
-        return f"{SIGNAL_UPDATE}_{self.entry_id}"
+    def title(self) -> str:
+        return self.plan["name"]
 
     @property
-    def plan(self) -> dict[str, Any]:
-        return self.items[self.active]["plan"]
-
-    def names(self) -> dict[str, str]:
-        return {pid: it["plan"]["name"] for pid, it in self.items.items()}
-
-    def _unique_name(self, name: str, exclude: str | None = None) -> str:
-        taken = {n for pid, n in self.names().items() if pid != exclude}
-        name = (name or "My plan").strip() or "My plan"
-        out, n = name, 2
-        while out in taken:
-            out, n = f"{name} ({n})", n + 1
-        return out
+    def signal(self) -> str:
+        return f"{SIGNAL_UPDATE}_{self.plan_id}"
 
     def _meter(self, entity_id: str) -> float | None:
         state = self.hass.states.get(entity_id)
@@ -126,6 +127,28 @@ class Planner:
             "bonus_open": bool(tariff.active_bonuses(self.plan, now)),
         }
 
+    def set_plan(self, plan: dict[str, Any]) -> None:
+        self.plan = plan
+        self._cap_base.clear()
+        self.refresh()
+        async_dispatcher_send(self.hass, self.signal)
+
+
+class Hub:
+    """All plans of the integration, the storage file and the per-minute clock."""
+
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry, store: Store, planners: dict[str, Planner]) -> None:
+        self.hass = hass
+        self.entry = entry
+        self.store = store
+        self.planners = planners
+        self.self_reload = False  # set while this code changes subentries and reloads on its own
+        self.options = dict(entry.options)
+        self._unsub = None
+
+    def signature(self) -> list[tuple[str, str]]:
+        return [(pid, p.title) for pid, p in self.planners.items()]
+
     @callback
     def start(self) -> None:
         self._unsub = async_track_time_change(self.hass, self._tick, second=0)
@@ -139,112 +162,87 @@ class Planner:
     @callback
     def _tick(self, now: datetime) -> None:
         now = dt_util.as_local(now)
-        due = self._due(now.date())
-        if due:  # a plan you scheduled has reached its start day
-            self.hass.async_create_task(self.async_activate(due))
-            return
-        self.refresh(now)
-        async_dispatcher_send(self.hass, self.signal)
+        for p in self.planners.values():
+            p.refresh(now)
+            async_dispatcher_send(self.hass, p.signal)
 
-    def _due(self, today: date) -> str | None:
-        """The scheduled plan whose start day has come (the latest one, if several), if it is not already in use."""
-        due = [(it["start_on"], pid) for pid, it in self.items.items() if pid != self.active and it.get("start_on") and it["start_on"] <= today.isoformat()]
-        return max(due)[1] if due else None
+    async def persist(self) -> None:
+        await self.store.async_save({"plans": {pid: p.plan for pid, p in self.planners.items()}})
 
-    async def _persist(self) -> None:
-        await self._store.async_save(
-            {"active": self.active, "plans": [{"id": pid, "plan": it["plan"], "start_on": it.get("start_on")} for pid, it in self.items.items()]}
-        )
-        self.refresh()
-        async_dispatcher_send(self.hass, self.signal)
+    def get(self, plan_id: str | None = None, device_id: str | None = None) -> Planner | None:
+        """The plan a message is about. An id that matches nothing is None, never "the first plan"."""
+        if device_id:
+            dev = dr.async_get(self.hass).async_get(device_id)
+            prefixes = {i[1] for i in dev.identifiers if i[0] == DOMAIN} if dev else set()
+            return next((p for p in self.planners.values() if p.prefix in prefixes), None)
+        if plan_id:
+            return self.planners.get(plan_id)
+        return next(iter(self.planners.values()), None)
 
-    def _get(self, plan_id: str | None) -> str:
-        pid = plan_id or self.active
-        if pid not in self.items:
-            raise HomeAssistantError("That plan no longer exists")
-        return pid
+    def names(self, exclude: str | None = None) -> set[str]:
+        return {p.title for pid, p in self.planners.items() if pid != exclude}
 
-    async def async_save(self, plan: dict[str, Any], plan_id: str | None = None) -> None:
-        pid = self._get(plan_id)
-        clean = tariff.sanitize_plan(plan)
-        clean["name"] = self._unique_name(clean.get("name"), pid)
-        self.items[pid]["plan"] = clean
-        if pid == self.active:
-            self._cap_base.clear()
-        await self._persist()
-
-    async def async_create(self, template: str | None, copy_from: str | None, name: str | None) -> str:
-        if copy_from:
-            plan = copy.deepcopy(self.items[self._get(copy_from)]["plan"])
-            name = name or f"{plan['name']} copy"
-        else:
-            plan = tariff.TEMPLATES.get(template or "", tariff.blank_plan)()
-            name = name or ("New plan" if not template else plan["name"])
-        plan["name"] = self._unique_name(name)
-        pid = uuid.uuid4().hex[:8]
-        self.items[pid] = {"plan": tariff.sanitize_plan(plan), "start_on": None}
-        await self._persist()
-        return pid
-
-    async def async_delete(self, plan_id: str) -> None:
-        pid = self._get(plan_id)
-        if pid == self.active:
-            raise HomeAssistantError("Switch to another plan before deleting the one in use")
-        del self.items[pid]
-        await self._persist()
-
-    async def async_activate(self, plan_id: str) -> None:
-        pid = self._get(plan_id)
-        self.active = pid
-        today = dt_util.now().date().isoformat()
-        for it in self.items.values():  # this one, and any other date that has already passed, is settled
-            if it.get("start_on") and it["start_on"] <= today:
-                it["start_on"] = None
-        self.items[pid]["start_on"] = None
-        self._cap_base.clear()
-        await self._persist()
-
-    async def async_schedule(self, plan_id: str, start_on: str | None) -> None:
-        pid = self._get(plan_id)
-        if start_on:
-            try:
-                date.fromisoformat(start_on)
-            except ValueError as err:
-                raise HomeAssistantError("That date doesn't look right") from err
-            if pid == self.active:
-                raise HomeAssistantError("This plan is already in use")
-        self.items[pid]["start_on"] = start_on or None
-        await self._persist()
-
-    def payload(self, plan_id: str | None = None) -> dict[str, Any]:
-        """Everything the panel and card need, JSON-safe. `plan` is the one asked for (default: the one in use)."""
-        now = self.snap["now"]
-        pid = plan_id if plan_id in self.items else self.active
-        plan = self.items[pid]["plan"]
-        bat = self.snap["battery"] if pid == self.active else tariff.battery_state(plan, now)
+    def _entities(self, p: Planner) -> dict[str, str | None]:
+        reg = er.async_get(self.hass)
         return {
-            "entry_id": self.entry_id,
-            "sites": [{"id": p.entry_id, "title": p.title} for p in _planners(self.hass)],
-            "plan": plan,
-            "plan_id": pid,
-            "active": self.active,
-            "plans": [
-                {"id": i, "name": it["plan"]["name"], "start_on": it.get("start_on"), "active": i == self.active}
-                for i, it in self.items.items()
-            ],
-            "currency": self.currency,
+            "buy": reg.async_get_entity_id("sensor", DOMAIN, f"{p.prefix}_import_price"),
+            "sell": reg.async_get_entity_id("sensor", DOMAIN, f"{p.prefix}_export_price"),
+        }
+
+    def payload(self, p: Planner) -> dict[str, Any]:
+        """Everything the panel and card need for one plan, JSON-safe. The front end draws the day itself."""
+        now = p.snap["now"]
+        bat = p.snap["battery"]
+        return {
+            "plan": p.plan,
+            "plan_id": p.plan_id,
+            "plans": [{"id": pid, "name": x.title, "entities": self._entities(x)} for pid, x in self.planners.items()],
+            "currency": p.currency,
             "time_zone": str(self.hass.config.time_zone),
             "clock": {"iso": now.isoformat(), "minute": now.hour * 60 + now.minute, "day": tariff.day_type(now.date())},
-            "caps": self.caps if pid == self.active else {},
+            "caps": p.caps,
             "battery": {**{k: v for k, v in bat.items() if k != "until"}, "until": bat["until"].isoformat() if bat["until"] else None},
         }
+
+    async def _apply(self, change) -> None:
+        """Add, rename or remove a subentry, then reload so its device and entities follow."""
+        self.self_reload = True
+        change()
+        await self.hass.config_entries.async_reload(self.entry.entry_id)
+
+    async def async_save(self, plan_id: str, plan: dict[str, Any]) -> str:
+        p = self.planners[plan_id]
+        clean = tariff.sanitize_plan(plan)
+        clean["name"] = unique_name(clean.get("name"), self.names(plan_id))
+        sub = self.entry.subentries[plan_id]
+        renamed = clean["name"] != sub.title  # the subentry title is the saved name
+        p.set_plan(clean)
+        await self.persist()
+        if renamed:  # the device and entity names follow the plan name
+            await self._apply(lambda: self.hass.config_entries.async_update_subentry(self.entry, sub, title=clean["name"]))
+        return plan_id
+
+    async def async_create(self, template: str | None, copy_from: str | None, name: str | None) -> str:
+        if copy_from and copy_from in self.planners:
+            data, default = {CONF_COPY_FROM: copy_from}, f"{self.planners[copy_from].title} copy"
+        else:
+            template = template if template in tariff.TEMPLATES else "blank"
+            data, default = {CONF_TEMPLATE: template}, ("New plan" if template == "blank" else tariff.TEMPLATES[template]()["name"])
+        sub = ConfigSubentry(data=MappingProxyType(data), subentry_type=SUBENTRY_PLAN, title=unique_name(name or default, self.names()), unique_id=None)
+        await self._apply(lambda: self.hass.config_entries.async_add_subentry(self.entry, sub))
+        return sub.subentry_id
+
+    async def async_delete(self, plan_id: str) -> None:
+        if plan_id not in self.planners:
+            raise HomeAssistantError("That plan no longer exists")
+        if len(self.planners) == 1:
+            raise HomeAssistantError("Keep at least one plan")
+        await self._apply(lambda: self.hass.config_entries.async_remove_subentry(self.entry, plan_id))
 
 
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     """Once per start: websocket API and the front-end file. The panel itself belongs to the entry."""
-    websocket_api.async_register_command(hass, ws_get)
-    websocket_api.async_register_command(hass, ws_save)
-    for cmd in (ws_plan_create, ws_plan_delete, ws_plan_activate, ws_plan_schedule):
+    for cmd in (ws_get, ws_save, ws_plan_create, ws_plan_delete):
         websocket_api.async_register_command(hass, cmd)
 
     js_dir = Path(__file__).parent / "frontend"
@@ -255,6 +253,24 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     url = f"{STATIC_URL}/{JS_FILE}?v={version}"
     hass.data.setdefault(DOMAIN, {})[_JS_URL] = url
     frontend.add_extra_js_url(hass, url)
+    return True
+
+
+async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Version 1 kept one plan in its own file. It becomes the first plan subentry and keeps its entity ids."""
+    if entry.version == 1:
+        old = await Store(hass, STORAGE_VERSION, STORAGE_KEY).async_load()
+        if old is None:
+            plan = tariff.TEMPLATES.get(entry.data.get(CONF_TEMPLATE), tariff.blank_plan)()
+        else:
+            if old.get("version") != tariff.VERSION:
+                await Store(hass, 1, f"{STORAGE_KEY}_v1_backup").async_save(old)
+            plan = tariff.sanitize_plan(old)
+        sub = ConfigSubentry(data=MappingProxyType({CONF_LEGACY: True}), subentry_type=SUBENTRY_PLAN, title=plan["name"], unique_id=None)
+        await Store(hass, STORAGE_VERSION, PLANS_KEY).async_save({"plans": {sub.subentry_id: plan}})
+        hass.config_entries.async_add_subentry(entry, sub)
+        hass.config_entries.async_update_entry(entry, version=2)
+        _LOGGER.info("Energy Planner: your plan is now the first of any number of plans")
     return True
 
 
@@ -272,167 +288,126 @@ async def _async_register_panel(hass: HomeAssistant, show_sidebar: bool) -> None
     )
 
 
-async def _sync_panel(hass: HomeAssistant) -> None:
-    """One editor page for every system: in the sidebar if any loaded system wants it, gone when none is loaded."""
-    loaded = [e for e in hass.config_entries.async_entries(DOMAIN) if isinstance(hass.data[DOMAIN].get(e.entry_id), Planner)]
-    if not loaded:
-        frontend.async_remove_panel(hass, PANEL_URL, warn_if_unknown=False)
-        return
-    await _async_register_panel(hass, any(e.options.get(CONF_SIDEBAR, True) for e in loaded))
-
-
-async def _renamed(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    planner = hass.data[DOMAIN].get(entry.entry_id)
-    if isinstance(planner, Planner) and planner.title != entry.title:  # new name shows on the device and the editor chips
-        await hass.config_entries.async_reload(entry.entry_id)
-
-
-async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Deleting an added system deletes its plans. The first system's files are left alone (they predate systems)."""
-    if entry.data.get(CONF_SITE):
-        await Store(hass, STORAGE_VERSION, f"{PLANS_KEY}.{entry.entry_id}").async_remove()
-
-
 def entry_currency(hass: HomeAssistant, entry: ConfigEntry) -> str:
     return entry.options.get(CONF_CURRENCY) or entry.data.get(CONF_CURRENCY) or hass.config.currency
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    # the first system keeps the original files; systems added later get their own
-    key = f"{PLANS_KEY}.{entry.entry_id}" if entry.data.get(CONF_SITE) else PLANS_KEY
-    store = Store(hass, STORAGE_VERSION, key)
-    data = await store.async_load()
-    if data is None:
-        # first run with plans: carry over the single plan an earlier version saved, or start from the chosen template
-        old = Store(hass, STORAGE_VERSION, STORAGE_KEY)
-        plan = None if entry.data.get(CONF_SITE) else await old.async_load()
-        if plan is None:
-            plan = tariff.TEMPLATES.get(entry.data.get(CONF_TEMPLATE), tariff.blank_plan)()
-        elif plan.get("version") != tariff.VERSION:
-            await Store(hass, 1, f"{STORAGE_KEY}_v1_backup").async_save(plan)
-        first_id = uuid.uuid4().hex[:8] if entry.data.get(CONF_SITE) else "main"
-        data = {"active": first_id, "plans": [{"id": first_id, "plan": tariff.sanitize_plan(plan), "start_on": None}]}
-        await store.async_save(data)
-    else:
-        clean = [{**i, "plan": tariff.sanitize_plan(i["plan"])} for i in data["plans"]]
-        if clean != data["plans"]:
-            data = {**data, "plans": clean}
-            await store.async_save(data)
+    store = Store(hass, STORAGE_VERSION, PLANS_KEY)
+    data = await store.async_load() or {}
+    stored = data.get("plans") if isinstance(data.get("plans"), dict) else {}
+    currency = entry_currency(hass, entry)
 
-    planner = Planner(hass, store, data, entry_currency(hass, entry), entry.entry_id, entry.title)
-    due = planner._due(dt_util.now().date())
-    if due:  # a start day passed while Home Assistant was off
-        await planner.async_activate(due)
-    planner.start()
-    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = planner
-    await _sync_panel(hass)
-    entry.async_on_unload(entry.add_update_listener(_renamed))
+    planners: dict[str, Planner] = {}
+    for sub in entry.get_subentries_of_type(SUBENTRY_PLAN):
+        plan = stored.get(sub.subentry_id)
+        if plan is None:  # new: a copy of another plan, or a template
+            src = sub.data.get(CONF_COPY_FROM)
+            plan = copy.deepcopy(stored[src]) if src in stored else tariff.TEMPLATES.get(sub.data.get(CONF_TEMPLATE), tariff.blank_plan)()
+        plan = tariff.sanitize_plan(plan)
+        plan["name"] = sub.title  # the subentry title is the name (renaming in Settings works too)
+        prefix = entry.entry_id if sub.data.get(CONF_LEGACY) else sub.subentry_id
+        planners[sub.subentry_id] = Planner(hass, sub.subentry_id, prefix, plan, currency)
+
+    hub = Hub(hass, entry, store, planners)
+    if {pid: p.plan for pid, p in planners.items()} != stored:
+        await hub.persist()  # new plans written, upgraded layouts saved, deleted plans dropped
+    hub.start()
+    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = hub
+    await _async_register_panel(hass, entry.options.get(CONF_SIDEBAR, True))
+    entry.async_on_unload(entry.add_update_listener(_entry_changed))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
+
+
+async def _entry_changed(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """A plan was added, renamed or deleted in Settings, or the options changed: reload so everything follows."""
+    hub = hass.data.get(DOMAIN, {}).get(entry.entry_id)
+    if isinstance(hub, Hub) and (hub.self_reload or (
+        hub.options == dict(entry.options) and hub.signature() == [(s.subentry_id, s.title) for s in entry.get_subentries_of_type(SUBENTRY_PLAN)]
+    )):
+        return
+    await hass.config_entries.async_reload(entry.entry_id)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if ok:
         hass.data[DOMAIN].pop(entry.entry_id).stop()
-        await _sync_panel(hass)
+        frontend.async_remove_panel(hass, PANEL_URL, warn_if_unknown=False)
     return ok
 
 
-def _planners(hass: HomeAssistant) -> list[Planner]:
-    return [v for v in (hass.data.get(DOMAIN) or {}).values() if isinstance(v, Planner)]
+def _hub(hass: HomeAssistant) -> Hub | None:
+    return next((v for v in (hass.data.get(DOMAIN) or {}).values() if isinstance(v, Hub)), None)
 
 
-def _planner(hass: HomeAssistant, msg: dict[str, Any] | None = None) -> Planner | None:
-    """The system a message is about: by entry id or device id, else the first one."""
-    items = _planners(hass)
-    msg = msg or {}
-    if msg.get("device_id"):  # an id that matches nothing is an error, never "the first system"
-        dev = dr.async_get(hass).async_get(msg["device_id"])
-        ids = set(dev.config_entries) if dev else set()
-        items = [p for p in items if p.entry_id in ids]
-    elif msg.get("entry_id"):
-        items = [p for p in items if p.entry_id == msg["entry_id"]]
-    return items[0] if items else None
+def _find(hass: HomeAssistant, connection, msg) -> tuple[Hub | None, Planner | None]:
+    hub = _hub(hass)
+    p = hub.get(msg.get("plan_id"), msg.get("device_id")) if hub else None
+    if hub is None:
+        connection.send_error(msg["id"], "not_ready", "Energy Planner is not set up")
+    elif p is None:
+        connection.send_error(msg["id"], "not_found", "That plan doesn't exist any more")
+    return hub, p
 
 
-def _ready(hass: HomeAssistant, connection, msg) -> Planner | None:
-    planner = _planner(hass, msg)
-    if planner is None:
-        connection.send_error(msg["id"], "not_found", "That Energy Planner system is not set up (any more)")
-    return planner
-
-
-@websocket_api.websocket_command({vol.Required("type"): "energy_planner/get", vol.Optional("plan_id"): str, vol.Optional("entry_id"): str, vol.Optional("device_id"): str})
+@websocket_api.websocket_command({vol.Required("type"): "energy_planner/get", vol.Optional("plan_id"): str, vol.Optional("device_id"): str})
 @callback
 def ws_get(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
-    planner = _ready(hass, connection, msg)
-    if planner:
-        planner.refresh()
-        connection.send_result(msg["id"], planner.payload(msg.get("plan_id")))
+    hub, p = _find(hass, connection, msg)
+    if p:
+        p.refresh()
+        connection.send_result(msg["id"], hub.payload(p))
 
 
 async def _run(hass, connection, msg, op) -> None:
-    """Run a plan change, then answer with the plan it left selected."""
-    planner = _ready(hass, connection, msg)
-    if planner is None:
+    """Run a change, then answer with the plan it left selected (from the reloaded hub when there was a reload)."""
+    hub = _hub(hass)
+    if hub is None:
+        connection.send_error(msg["id"], "not_ready", "Energy Planner is not set up")
         return
     try:
-        pid = await op(planner)
+        pid = await op(hub)
     except HomeAssistantError as err:
         connection.send_error(msg["id"], "failed", str(err))
         return
-    connection.send_result(msg["id"], planner.payload(pid))
+    hub = _hub(hass)
+    p = hub.get(pid) if hub else None
+    if p is None:
+        connection.send_error(msg["id"], "not_found", "That plan doesn't exist any more")
+        return
+    connection.send_result(msg["id"], hub.payload(p))
 
 
 @websocket_api.websocket_command(
-    {vol.Required("type"): "energy_planner/save", vol.Required("plan"): dict, vol.Optional("plan_id"): str, vol.Optional("entry_id"): str}
+    {vol.Required("type"): "energy_planner/save", vol.Required("plan"): dict, vol.Optional("plan_id"): str}
 )
 @websocket_api.require_admin
 @websocket_api.async_response
 async def ws_save(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
-    async def op(p: Planner):
-        await p.async_save(msg["plan"], msg.get("plan_id"))
-        return msg.get("plan_id")
+    async def op(hub: Hub):
+        p = hub.get(msg.get("plan_id"))
+        if p is None:
+            raise HomeAssistantError("That plan doesn't exist any more")
+        return await hub.async_save(p.plan_id, msg["plan"])
     await _run(hass, connection, msg, op)
 
 
 @websocket_api.websocket_command(
-    {vol.Required("type"): "energy_planner/plan_create", vol.Optional("template"): str, vol.Optional("copy_from"): str, vol.Optional("name"): str, vol.Optional("entry_id"): str}
+    {vol.Required("type"): "energy_planner/plan_create", vol.Optional("template"): str, vol.Optional("copy_from"): str, vol.Optional("name"): str}
 )
 @websocket_api.require_admin
 @websocket_api.async_response
 async def ws_plan_create(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
-    await _run(hass, connection, msg, lambda p: p.async_create(msg.get("template"), msg.get("copy_from"), msg.get("name")))
+    await _run(hass, connection, msg, lambda hub: hub.async_create(msg.get("template"), msg.get("copy_from"), msg.get("name")))
 
 
-@websocket_api.websocket_command({vol.Required("type"): "energy_planner/plan_delete", vol.Required("plan_id"): str, vol.Optional("entry_id"): str})
+@websocket_api.websocket_command({vol.Required("type"): "energy_planner/plan_delete", vol.Required("plan_id"): str})
 @websocket_api.require_admin
 @websocket_api.async_response
 async def ws_plan_delete(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
-    async def op(p: Planner):
-        await p.async_delete(msg["plan_id"])
-        return p.active
-    await _run(hass, connection, msg, op)
-
-
-@websocket_api.websocket_command({vol.Required("type"): "energy_planner/plan_activate", vol.Required("plan_id"): str, vol.Optional("entry_id"): str})
-@websocket_api.require_admin
-@websocket_api.async_response
-async def ws_plan_activate(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
-    async def op(p: Planner):
-        await p.async_activate(msg["plan_id"])
-        return msg["plan_id"]
-    await _run(hass, connection, msg, op)
-
-
-@websocket_api.websocket_command(
-    {vol.Required("type"): "energy_planner/plan_schedule", vol.Required("plan_id"): str, vol.Required("start_on"): vol.Any(str, None), vol.Optional("entry_id"): str}
-)
-@websocket_api.require_admin
-@websocket_api.async_response
-async def ws_plan_schedule(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
-    async def op(p: Planner):
-        await p.async_schedule(msg["plan_id"], msg["start_on"])
-        return msg["plan_id"]
+    async def op(hub: Hub):
+        await hub.async_delete(msg["plan_id"])
+        return None  # back to the first plan
     await _run(hass, connection, msg, op)
