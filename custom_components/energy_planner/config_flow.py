@@ -52,8 +52,9 @@ class EnergyPlannerConfigFlow(ConfigFlow, domain=DOMAIN):
         taken = {e.title for e in self._async_current_entries()}
         if user_input is not None:
             name = (user_input.get(CONF_NAME) or "").strip() or "Energy Planner"
-            if name in taken:
-                name = f"{name} {len(taken) + 1}"
+            base, n = name, len(taken) + 1
+            while name in taken:
+                name, n = f"{base} {n}", n + 1
             data = {**user_input, CONF_NAME: name, CONF_CURRENCY: _clean_currency(user_input[CONF_CURRENCY]), CONF_SITE: True}
             return self.async_create_entry(title=name, data=data)
         schema = vol.Schema(

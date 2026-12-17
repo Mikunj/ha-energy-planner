@@ -116,6 +116,15 @@ def test_schedule_and_due():
         pass
 
 
+def test_activation_settles_all_past_dates():
+    p = make()
+    a = run(p.async_create(None, None, "A")); b = run(p.async_create(None, None, "B"))
+    p.items[a]["start_on"] = "2027-01-02"; p.items[b]["start_on"] = "2027-01-05"  # both passed (today is 10 Jan)
+    assert p._due(date(2027, 1, 10)) == b
+    run(p.async_activate(b))
+    assert p.items[a]["start_on"] is None and p._due(date(2027, 1, 10)) is None
+
+
 def test_payload_views():
     p = make()
     b = run(p.async_create(None, None, "New house"))
@@ -136,7 +145,7 @@ def test_two_systems_are_independent():
     assert len(a.items) == 1 and len(b.items) == 2, "each system keeps its own plans"
     run(b.async_activate(next(i for i in b.items if i != "main")))
     assert a.active == "main" and b.active != "main"
-    assert _planner(hass, {"entry_id": "e2"}) is b and _planner(hass, {}) is a and _planner(hass, {"entry_id": "zzz"}) is a
+    assert _planner(hass, {"entry_id": "e2"}) is b and _planner(hass, {}) is a and _planner(hass, {"entry_id": "zzz"}) is None
     r = a.payload()
     assert r["entry_id"] == "e1" and [x["title"] for x in r["sites"]] == ["Home", "Rental"]
 

@@ -65,6 +65,10 @@ class Planner:
         self.refresh()
 
     @property
+    def signal(self) -> str:
+        return f"{SIGNAL_UPDATE}_{self.entry_id}"
+
+    @property
     def plan(self) -> dict[str, Any]:
         return self.items[self.active]["plan"]
 
@@ -140,7 +144,7 @@ class Planner:
             self.hass.async_create_task(self.async_activate(due))
             return
         self.refresh(now)
-        async_dispatcher_send(self.hass, SIGNAL_UPDATE)
+        async_dispatcher_send(self.hass, self.signal)
 
     def _due(self, today: date) -> str | None:
         """The scheduled plan whose start day has come (the latest one, if several), if it is not already in use."""
@@ -152,7 +156,7 @@ class Planner:
             {"active": self.active, "plans": [{"id": pid, "plan": it["plan"], "start_on": it.get("start_on")} for pid, it in self.items.items()]}
         )
         self.refresh()
-        async_dispatcher_send(self.hass, SIGNAL_UPDATE)
+        async_dispatcher_send(self.hass, self.signal)
 
     def _get(self, plan_id: str | None) -> str:
         pid = plan_id or self.active
@@ -192,6 +196,10 @@ class Planner:
     async def async_activate(self, plan_id: str) -> None:
         pid = self._get(plan_id)
         self.active = pid
+        today = dt_util.now().date().isoformat()
+        for it in self.items.values():  # this one, and any other date that has already passed, is settled
+            if it.get("start_on") and it["start_on"] <= today:
+                it["start_on"] = None
         self.items[pid]["start_on"] = None
         self._cap_base.clear()
         await self._persist()
@@ -264,6 +272,27 @@ async def _async_register_panel(hass: HomeAssistant, show_sidebar: bool) -> None
     )
 
 
+async def _sync_panel(hass: HomeAssistant) -> None:
+    """One editor page for every system: in the sidebar if any loaded system wants it, gone when none is loaded."""
+    loaded = [e for e in hass.config_entries.async_entries(DOMAIN) if isinstance(hass.data[DOMAIN].get(e.entry_id), Planner)]
+    if not loaded:
+        frontend.async_remove_panel(hass, PANEL_URL, warn_if_unknown=False)
+        return
+    await _async_register_panel(hass, any(e.options.get(CONF_SIDEBAR, True) for e in loaded))
+
+
+async def _renamed(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    planner = hass.data[DOMAIN].get(entry.entry_id)
+    if isinstance(planner, Planner) and planner.title != entry.title:  # new name shows on the device and the editor chips
+        await hass.config_entries.async_reload(entry.entry_id)
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Deleting an added system deletes its plans. The first system's files are left alone (they predate systems)."""
+    if entry.data.get(CONF_SITE):
+        await Store(hass, STORAGE_VERSION, f"{PLANS_KEY}.{entry.entry_id}").async_remove()
+
+
 def entry_currency(hass: HomeAssistant, entry: ConfigEntry) -> str:
     return entry.options.get(CONF_CURRENCY) or entry.data.get(CONF_CURRENCY) or hass.config.currency
 
@@ -281,7 +310,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             plan = tariff.TEMPLATES.get(entry.data.get(CONF_TEMPLATE), tariff.blank_plan)()
         elif plan.get("version") != tariff.VERSION:
             await Store(hass, 1, f"{STORAGE_KEY}_v1_backup").async_save(plan)
-        data = {"active": "main", "plans": [{"id": "main", "plan": tariff.sanitize_plan(plan), "start_on": None}]}
+        first_id = uuid.uuid4().hex[:8] if entry.data.get(CONF_SITE) else "main"
+        data = {"active": first_id, "plans": [{"id": first_id, "plan": tariff.sanitize_plan(plan), "start_on": None}]}
         await store.async_save(data)
     else:
         clean = [{**i, "plan": tariff.sanitize_plan(i["plan"])} for i in data["plans"]]
@@ -295,9 +325,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await planner.async_activate(due)
     planner.start()
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = planner
-    # one editor page for every system; it follows the first system's sidebar setting
-    first = next((e for e in hass.config_entries.async_entries(DOMAIN) if e.entry_id in hass.data[DOMAIN]), entry)
-    await _async_register_panel(hass, first.options.get(CONF_SIDEBAR, True))
+    await _sync_panel(hass)
+    entry.async_on_unload(entry.add_update_listener(_renamed))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
@@ -306,8 +335,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if ok:
         hass.data[DOMAIN].pop(entry.entry_id).stop()
-        if not any(isinstance(v, Planner) for v in hass.data[DOMAIN].values()):
-            frontend.async_remove_panel(hass, PANEL_URL, warn_if_unknown=False)
+        await _sync_panel(hass)
     return ok
 
 
@@ -319,19 +347,19 @@ def _planner(hass: HomeAssistant, msg: dict[str, Any] | None = None) -> Planner 
     """The system a message is about: by entry id or device id, else the first one."""
     items = _planners(hass)
     msg = msg or {}
-    if msg.get("device_id"):
+    if msg.get("device_id"):  # an id that matches nothing is an error, never "the first system"
         dev = dr.async_get(hass).async_get(msg["device_id"])
         ids = set(dev.config_entries) if dev else set()
-        items = [p for p in items if p.entry_id in ids] or items
+        items = [p for p in items if p.entry_id in ids]
     elif msg.get("entry_id"):
-        items = [p for p in items if p.entry_id == msg["entry_id"]] or items
+        items = [p for p in items if p.entry_id == msg["entry_id"]]
     return items[0] if items else None
 
 
 def _ready(hass: HomeAssistant, connection, msg) -> Planner | None:
     planner = _planner(hass, msg)
     if planner is None:
-        connection.send_error(msg["id"], "not_ready", "Energy Planner is not set up")
+        connection.send_error(msg["id"], "not_found", "That Energy Planner system is not set up (any more)")
     return planner
 
 
