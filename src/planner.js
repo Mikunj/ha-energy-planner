@@ -42,7 +42,8 @@ class EnergyPlannerPanel extends HTMLElement {
     this.setAttribute("data-theme", themeFor(this));
     this._ed = mountEditor(this.shadowRoot, {
       hass: () => this._hass,
-      save: (plan) => this._hass.callWS({ type: "energy_planner/save", plan }),
+      save: (plan, plan_id) => this._hass.callWS({ type: "energy_planner/save", plan, plan_id }),
+      op: (type, data) => this._hass.callWS({ type: "energy_planner/" + type, ...data }),
       open: () => {},
     }, false);
     this._ed.setData(r, false);
@@ -51,7 +52,7 @@ class EnergyPlannerPanel extends HTMLElement {
     if (!this._ed || !this._hass) return;
     this.setAttribute("data-theme", themeFor(this));
     this._ed.tick();
-    try { const r = await this._hass.callWS({ type: "energy_planner/get" }); this._ed.setCaps(r.caps); } catch (e) { /* offline: try again next time */ }
+    try { const r = await this._hass.callWS({ type: "energy_planner/get", plan_id: this._ed.cur() }); this._ed.setCaps(r.caps, r); } catch (e) { /* offline: try again next time */ }
   }
 }
 

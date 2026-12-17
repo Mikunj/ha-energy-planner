@@ -1,6 +1,7 @@
 """Constants for Energy Planner."""
 DOMAIN = "energy_planner"
 STORAGE_KEY = "energy_planner.plan"
+PLANS_KEY = "energy_planner.plans"
 STORAGE_VERSION = 1
 SIGNAL_UPDATE = "energy_planner_update"
 PANEL_URL = "energy-planner"

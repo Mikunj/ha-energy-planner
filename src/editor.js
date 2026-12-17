@@ -107,6 +107,8 @@ const xActive = (x, m, dt) => x.start != null && dayOk(x.days, dt) && inWin(m, x
 /* ================================================================ state */
 let plan = blankPlan(), tab = "prices", view = "wd", nowMin = 0, today = "wd", D = null, opener = null;
 let caps = {}, tz = null, savedJson = "", saveT = null, loaded = false;
+let plans = [], curId = null, activeId = null;
+const dayLbl = (s) => new Date(s + "T00:00:00").toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 const app = root.getElementById("app"), scrim = root.getElementById("scrim"), sheet = root.getElementById("sheet");
 const LANES = {
   buy: { title: "Buying from the grid", sub: "“Usage” on your bill · what you pay", icon: "tower", c: "var(--t-peak)", add: "Add a price", unit: "per kWh" },
@@ -115,8 +117,10 @@ const LANES = {
 /* ================================================================ render */
 function _render() {
   const t = tab;
-  let h = `<div class="panel-top"><div class="name">${esc(plan.name)}<small>${planSummary()}</small></div>
+  const me = plans.find((x) => x.id === curId), idle = curId && activeId && curId !== activeId;
+  let h = `<div class="panel-top"><button class="name pick" data-open="plans" aria-haspopup="dialog" aria-label="Your plans: ${esc(plan.name)}"><span class="nm">${esc(plan.name)}<span class="chev" aria-hidden="true">▾</span></span><small>${planSummary()}</small></button>
     <button class="icon-btn" data-open="name" aria-label="Rename plan">${ic("pencil")}</button></div>
+    ${idle ? `<div class="notinuse"><span>${me && me.start_on ? `Not in use yet. Switches on ${dayLbl(me.start_on)}.` : "Not in use. Your prices and battery follow another plan."}</span><button class="btn fill" data-act="useplan">Use this plan now</button></div>` : (() => { const nx = plans.filter((x) => x.start_on).sort((a, b) => a.start_on.localeCompare(b.start_on))[0]; return nx ? `<div class="notinuse ok"><span>In use now. Switches to “${esc(nx.name)}” on ${dayLbl(nx.start_on)}.</span></div>` : ""; })()}
     <div class="tabs" role="tablist"><button role="tab" aria-selected="${t === "prices"}" data-act="tab-prices">Prices</button><button role="tab" aria-selected="${t === "battery"}" data-act="tab-battery">Battery</button></div>
     <div class="pane">`;
   h += t === "prices" ? pricesHTML() : batteryHTML();
@@ -128,7 +132,7 @@ function autosave() {
   const s = JSON.stringify(plan); if (s === savedJson) return;
   clearTimeout(saveT);
   saveT = setTimeout(() => { const body = clone(plan), j = JSON.stringify(body);
-    api.save(body).then(() => { savedJson = j; }, (e) => toast("Couldn't save: " + ((e && e.message) || "unknown error"))); }, 500); }
+    api.save(body, curId).then(() => { savedJson = j; }, (e) => toast("Couldn't save: " + ((e && e.message) || "unknown error"))); }, 500); }
 function planSummary() {
   const n = plan.buy.rates.length + 1, s = plan.sell.rates.length + 1;
   return `${n} buy price${n > 1 ? "s" : ""} · ${s} feed-in price${s > 1 ? "s" : ""} · ${plan.extras.length} extra${plan.extras.length === 1 ? "" : "s"}`; }
@@ -591,6 +595,33 @@ function openExtra(id, type) {
     plan.extras = ex ? plan.extras.map((y) => (y.id === x.id ? x : y)) : [...plan.extras, x]; return `${x.label} saved`; },
   () => { plan.extras = plan.extras.filter((y) => y.id !== D.id); return `${D.label} removed`; }); }
 
+/* ---------- several plans: switch between them, add, copy, schedule a switch-over ---------- */
+async function flush() {
+  if (!saveT) return; clearTimeout(saveT); saveT = null;
+  const body = clone(plan), j = JSON.stringify(body); await api.save(body, curId); savedJson = j; }
+async function doOp(type, data, msg) {
+  try { await flush(); const r = await api.op(type, data); closeSheet(); apply(r, false); if (msg) toast(msg); }
+  catch (e) { toast((e && e.message) || "That didn't work"); } }
+function openPlans() {
+  const idle = curId !== activeId, me = plans.find((x) => x.id === curId);
+  const st = (x) => (x.active ? "In use" : x.start_on ? "Starts " + dayLbl(x.start_on) : "Not in use");
+  show(`<div class="sh-head"><h2 id="shTitle">Your plans</h2></div><div class="sh-body">
+    <div class="pls" role="listbox">${plans.map((x) => `<button class="plrow${x.id === curId ? " cur" : ""}" role="option" aria-selected="${x.id === curId}" data-pl="${x.id}"><span class="pn">${esc(x.name)}</span><span class="ps${x.active ? " on" : ""}">${st(x)}</span></button>`).join("")}</div>
+    ${idle ? `<div><div class="lbl">Move to “${esc(plan.name)}” automatically</div><div class="minput"><input type="date" id="so" value="${me && me.start_on || ""}" aria-label="Start using this plan on"><span>${me && me.start_on ? "" : "pick a day"}</span></div>
+      <div class="tpl" style="margin-top:8px"><button class="btn" data-pl-act="use">Use it now</button><button class="btn" data-pl-act="sched">Switch on that day</button>${me && me.start_on ? `<button class="btn" data-pl-act="unsched">Clear the date</button>` : ""}</div></div>` : ""}
+    <div class="tpl"><div class="lbl">Add a plan</div><button class="btn" data-new="blank">A blank plan</button><button class="btn" data-new="globird_zerohero">GloBird ZeroHero example</button><button class="btn" data-new="copy">A copy of “${esc(plan.name)}”</button></div>
+    ${idle ? `<div class="tpl"><button class="btn danger" data-pl-act="del">Delete “${esc(plan.name)}”</button></div>` : ""}
+  </div><div class="sh-actions"><span class="spacer"></span><button class="btn fill" data-sh="cancel">Done</button></div>`, ".plrow.cur");
+  sheet.querySelector("[data-sh=cancel]").onclick = closeSheet;
+  sheet.querySelectorAll("[data-pl]").forEach((b) => (b.onclick = () => doOp("get", { plan_id: b.dataset.pl })));
+  sheet.querySelectorAll("[data-new]").forEach((b) => (b.onclick = () => { const k = b.dataset.new;
+    doOp("plan_create", k === "copy" ? { copy_from: curId } : k === "blank" ? { name: "New plan" } : { template: k }, "Plan added. It isn't in use until you switch to it."); }));
+  sheet.querySelectorAll("[data-pl-act]").forEach((b) => (b.onclick = () => { const k = b.dataset.plAct, so = sheet.querySelector("#so");
+    if (k === "use") return doOp("plan_activate", { plan_id: curId }, "Now using this plan");
+    if (k === "sched") { if (!so || !so.value) return toast("Pick a day first"); return doOp("plan_schedule", { plan_id: curId, start_on: so.value }, "Done. It switches over that day."); }
+    if (k === "unsched") return doOp("plan_schedule", { plan_id: curId, start_on: null }, "Date cleared");
+    if (k === "del") { if (!b.classList.contains("armed")) { b.classList.add("armed"); b.textContent = "Tap again to delete this plan"; return; } doOp("plan_delete", { plan_id: curId }, "Plan deleted"); } })); }
+
 function openName() {
   D = { name: plan.name };
   show(`<div class="sh-head"><h2 id="shTitle">Plan name</h2></div><div class="sh-body"><div class="minput"><input id="pn" value="${esc(D.name)}" aria-label="Plan name"></div>
@@ -694,6 +725,7 @@ app.addEventListener("click", (e) => {
   const cn = e.target.closest("[data-conn]"); if (cn) { plan.bat.connected = cn.dataset.conn === "1"; return render(); }
   const a = e.target.closest("[data-act]"), o = e.target.closest("[data-open]"), q = e.target.closest("[data-quick]");
   if (a) { const k = a.dataset.act;
+    if (k === "useplan") return doOp("plan_activate", { plan_id: curId }, "Now using this plan");
     if (k === "tab-prices") tab = "prices"; if (k === "tab-battery") tab = "battery";
     if (k === "view-wd") view = "wd"; if (k === "view-we") view = "we";
     return render(); }
@@ -706,6 +738,7 @@ app.addEventListener("click", (e) => {
   if (k === "extra") return openExtra(id);
   if (k === "addextra") return openAddExtra();
   if (k === "name") return openName();
+  if (k === "plans") return openPlans();
   if (k === "batlocked") return toast('These follow your prices. Tap "Customise these times" to change them.');
   if (k === "bat") return openBat(id);
   if (k === "addbat") return o.dataset.s != null ? openAddBat(+o.dataset.s, +o.dataset.e) : openAddBat();
@@ -808,16 +841,20 @@ function renderCard(opts) {
   const e = app.querySelector("[data-edit]"); if (e) e.onclick = () => api.open(); }
 if (cardMode) app.addEventListener("click", (e) => { if (e.target.closest("[data-open],[data-act]") && !e.target.closest("[data-act^=view]")) api.open(); else if (e.target.closest("[data-act^=view]")) { view = e.target.closest("[data-act]").dataset.act === "view-we" ? "we" : "wd"; opts_last && renderCard(opts_last); } });
 let opts_last = null;
+function apply(r, keepEdits) {
+  setCurrency(r.currency); tz = r.time_zone || tz; caps = r.caps || {};
+  plans = r.plans || plans; activeId = r.active || activeId;
+  const switched = r.plan_id && r.plan_id !== curId; curId = r.plan_id || curId;
+  if (!keepEdits || !loaded || switched) { plan = r.plan; savedJson = JSON.stringify(plan); }
+  const first = !loaded; loaded = true; clockNow(); if (first || switched) view = today;
+  cardMode ? renderCard(opts_last) : _render(); queueFit(); }
 window.addEventListener("resize", queueFit);
 document.addEventListener("keydown", onKey);
 watch();
 return {
-  setData(r, keepEdits) {
-    setCurrency(r.currency); tz = r.time_zone || tz; caps = r.caps || {};
-    if (!keepEdits || !loaded) { plan = r.plan; savedJson = JSON.stringify(plan); }
-    const first = !loaded; loaded = true; clockNow(); if (first) view = today;
-    cardMode ? renderCard(opts_last) : _render(); queueFit(); },
-  setCaps(c) { caps = c || {}; },
+  setData(r, keepEdits) { apply(r, keepEdits); },
+  cur() { return curId; },
+  setCaps(c, r) { caps = c || {}; if (r && r.plans) { plans = r.plans; activeId = r.active; } },
   tick() { if (!loaded) return; clockNow(); if (cardMode) return renderCard(opts_last); if (!busy()) _render(); queueFit(); },
   card(o) { opts_last = o; renderCard(o); queueFit(); },
   pending() { return !!saveT && JSON.stringify(plan) !== savedJson; },

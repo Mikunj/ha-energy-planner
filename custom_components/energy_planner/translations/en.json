@@ -81,6 +81,11 @@
       "export_top_up": {
         "name": "Export top-up"
       }
+    },
+    "select": {
+      "active_plan": {
+        "name": "Active plan"
+      }
     }
   }
 }
