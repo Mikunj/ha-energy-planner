@@ -299,7 +299,7 @@ def test_rename_can_also_change_the_sensor_ids():
     run(h.async_save(pid, plan))  # a plain rename keeps the ids
     assert "sensor.globird_zerohero_buy_price" in ENTS
     plan = dict(hub(hass).planners[pid].plan)
-    run(hub(hass).async_save(pid, plan, True))
+    run(hub(hass).async_save(pid, plan, "new_house"))
     assert "sensor.new_house_buy_price_2" in ENTS and "binary_sensor.new_house_free_power" in ENTS
     assert "sensor.other_buy_price" in ENTS, "other plans' sensors are left alone"
 

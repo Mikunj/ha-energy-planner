@@ -107,7 +107,7 @@ const xActive = (x, m, dt) => x.start != null && dayOk(x.days, dt) && inWin(m, x
 /* ================================================================ state */
 let plan = blankPlan(), tab = "prices", view = "wd", nowMin = 0, today = "wd", D = null, opener = null;
 let caps = {}, tz = null, savedJson = "", saveT = null, loaded = false;
-let plans = [], curId = null, renameIds = false;
+let plans = [], curId = null, renameIds = null;   // renameIds: a sensor id prefix to apply with the next save
 const tbx = root.getElementById("tbx"); let menu = null;
 const app = root.getElementById("app"), scrim = root.getElementById("scrim"), sheet = root.getElementById("sheet");
 const LANES = {
@@ -126,10 +126,10 @@ function _render() {
 function render() { _render(); autosave(); }
 function autosave() {
   if (cardMode || !loaded) return;
-  const s = JSON.stringify(plan); if (s === savedJson) return;
+  const s = JSON.stringify(plan); if (s === savedJson && !renameIds) return;
   clearTimeout(saveT);
   saveT = setTimeout(() => { const body = clone(plan), j = JSON.stringify(body);
-    const ri = renameIds; renameIds = false;
+    const ri = renameIds; renameIds = null;
     api.save(body, curId, ri).then((r) => { savedJson = j; if (r && r.plans) { plans = r.plans; renderTop(); } }, (e) => toast("Couldn't save: " + ((e && e.message) || "unknown error"))); }, 500); }
 function planSummary() {
   const n = plan.buy.rates.length + 1, s = plan.sell.rates.length + 1;
@@ -596,7 +596,7 @@ function openExtra(id, type) {
 /* ---------- several plans: switch between them, add, copy, schedule a switch-over ---------- */
 async function flush() {
   if (!saveT) return; clearTimeout(saveT); saveT = null;
-  const body = clone(plan), j = JSON.stringify(body), ri = renameIds; renameIds = false; await api.save(body, curId, ri); savedJson = j; }
+  const body = clone(plan), j = JSON.stringify(body), ri = renameIds; renameIds = null; await api.save(body, curId, ri); savedJson = j; }
 async function doOp(type, data, msg) {
   try { await flush(); const r = await api.op(type, data); closeSheet(); apply(r, false); if (msg) toast(msg); }
   catch (e) { toast((e && e.message) || "That didn't work"); } }
@@ -635,12 +635,11 @@ function openNew(kind) {
   const uniq = (n) => { let o = n, i = 2; while (taken.has(o)) o = `${n} (${i++})`; return o; };
   const from = { blank: "A blank plan", globird_zerohero: "The GloBird ZeroHero example", copy: `A copy of “${esc(plan.name)}”` }[kind];
   D = { name: uniq(kind === "copy" ? `${plan.name} copy` : kind === "blank" ? "New plan" : "GloBird ZeroHero"), ids: null };
-  const usedIds = new Set(plans.map((x) => ((x.entities && x.entities.buy) || "").replace(/^sensor\./, "").replace(/_buy_price$/, "")));
+  const usedIds = new Set(plans.map(prefixOf));
   show(`<div class="sh-head"><h2 id="shTitle">New plan</h2></div><div class="sh-body">
     <div class="hint">Starting from: <b>${from}</b>. You can change everything afterwards.</div>
     <div><div class="lbl"><label for="nn">Name</label></div><div class="minput"><input id="nn" value="${esc(D.name)}" autocomplete="off"></div></div>
-    <div><div class="lbl"><label for="ni">Sensor ids</label></div><div class="minput"><span>sensor.</span><input id="ni" value="${idSlug(D.name)}" autocomplete="off" spellcheck="false"><span>_buy_price</span></div>
-      <div class="hint" id="nih" style="margin-top:6px"></div></div>
+    ${idField("ni", idSlug(D.name))}
   </div><div class="sh-actions"><span class="spacer"></span><button class="btn" data-sh="cancel">Cancel</button><button class="btn fill" data-sh="create">Create plan</button></div>`, "#nn");
   const nn = sheet.querySelector("#nn"), ni = sheet.querySelector("#ni"), nih = sheet.querySelector("#nih");
   const upd = () => { const id = idSlug(ni.value) || idSlug(nn.value) || "plan";
@@ -655,12 +654,17 @@ function openNew(kind) {
     const name = nn.value.trim() || "New plan", id = idSlug(ni.value) || idSlug(name);
     doOp("plan_create", { ...(kind === "copy" ? { copy_from: curId } : { template: kind }), name, id_prefix: id }, `“${name}” added`); }; }
 
+const prefixOf = (x) => { const b = (x && x.entities && x.entities.buy) || ""; return /^sensor\.(.+)_buy_price$/.test(b) ? b.slice(7, -10) : ""; };
+function idField(id, value) {
+  return `<div><div class="lbl"><label for="${id}">Sensor ids</label></div><div class="minput"><span>sensor.</span><input id="${id}" value="${esc(value)}" autocomplete="off" spellcheck="false"><span>_buy_price</span></div>
+    <div class="hint" id="${id}h" style="margin-top:6px"></div></div>`; }
 function openName() {
+  const me = plans.find((x) => x.id === curId), cur = prefixOf(me);
   D = { name: plan.name };
-  const me = plans.find((x) => x.id === curId), ents = me && me.entities ? [me.entities.buy, me.entities.sell].filter(Boolean) : [];
-  show(`<div class="sh-head"><h2 id="shTitle">Edit plan</h2></div><div class="sh-body"><div><div class="lbl"><label for="pn">Name</label></div><div class="minput"><input id="pn" value="${esc(D.name)}"></div>
-      ${ents.length ? `<label class="chk" id="ridw" hidden><input type="checkbox" id="rid"><span>Also change the sensor ids to match<small id="ridx"></small></span></label>` : ""}</div>
-    ${ents.length ? `<div class="hint">This plan's sensors: <code>${ents.map(esc).join("</code>, <code>")}</code>. Pick them in the Energy dashboard, a card or an automation.</div>` : ""}
+  const used = new Set(plans.filter((x) => x.id !== curId).map(prefixOf));
+  show(`<div class="sh-head"><h2 id="shTitle">Edit plan</h2></div><div class="sh-body">
+    <div><div class="lbl"><label for="pn">Name</label></div><div class="minput"><input id="pn" value="${esc(D.name)}" autocomplete="off"></div></div>
+    ${cur ? idField("pi", cur) : ""}
     <div class="tpl"><div class="lbl">Or start again from</div><button class="btn" data-tpl="blank">A blank plan</button><button class="btn" data-tpl="zh">GloBird ZeroHero example</button></div></div>${actions(plans.length > 1, "Delete plan")}`, "#pn");
   const del = sheet.querySelector("[data-sh=delete]");
   if (del) del.onclick = () => { if (!del.classList.contains("armed")) { del.classList.add("armed"); del.textContent = "Tap again: delete it and its sensors"; return; } doOp("plan_delete", { plan_id: curId }, "Plan deleted"); };
@@ -668,12 +672,15 @@ function openName() {
     if (!b.classList.contains("armed")) { sheet.querySelectorAll("[data-tpl]").forEach((x) => { x.classList.remove("armed"); x.textContent = x.dataset.tpl === "zh" ? "GloBird ZeroHero example" : "A blank plan"; }); b.classList.add("armed"); b.textContent = "Tap again to replace this plan"; return; }
     const keep = plan.bat; plan = b.dataset.tpl === "zh" ? zeroHero() : blankPlan(); plan.bat = { ...plan.bat, connected: keep.connected, reserve: keep.reserve };
     closeSheet(); render(); toast("Plan replaced"); }));
-  const slug = (x) => x.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") || "plan";
-  sheet.querySelector("#pn").oninput = (e) => { D.name = e.target.value; const w = sheet.querySelector("#ridw"); if (!w) return;
-    const nn = D.name.trim(); w.hidden = !nn || nn === plan.name;
-    sheet.querySelector("#ridx").textContent = ` (sensor.${slug(nn)}_buy_price…). The Energy dashboard, cards and automations using the old ids must be pointed at the new ones.`; };
-  wireActions(() => { const nn = D.name.trim() || "My plan"; const rid = sheet.querySelector("#rid");
-    if (nn !== plan.name && rid && rid.checked) renameIds = true; plan.name = nn; }); }
+  const pi = sheet.querySelector("#pi"), pih = sheet.querySelector("#pih");
+  const upd = () => { if (!pi) return; const id = idSlug(pi.value) || cur;
+    pih.innerHTML = id === cur ? `Its sensors: <code>sensor.${id}_buy_price</code>, <code>sensor.${id}_sell_price</code> and more. Pick them in the Energy dashboard, a card or an automation.`
+      : `${used.has(id) ? `Another plan already uses <code>${id}</code>, so these get <code>_2</code> on the end. ` : ""}<b>Changing ids:</b> the Energy dashboard, cards and automations using <code>sensor.${cur}_…</code> must be pointed at <code>sensor.${id}_…</code>.`;
+    pih.classList.toggle("warn", id !== cur); };
+  sheet.querySelector("#pn").oninput = (e) => (D.name = e.target.value);
+  if (pi) { pi.oninput = upd; pi.onblur = () => { pi.value = idSlug(pi.value) || cur; upd(); }; upd(); }
+  wireActions(() => { plan.name = D.name.trim() || "My plan"; const id = pi && idSlug(pi.value);
+    if (id && id !== cur) { renameIds = id; return "Saved. Sensor ids changed"; } }); }
 function openJSON(title, obj) {
   show(`<div class="sh-head"><h2 id="shTitle">${title}</h2></div><div class="sh-body"><pre class="json">${esc(JSON.stringify(obj, null, 2))}</pre></div><div class="sh-actions"><span class="spacer"></span><button class="btn fill" data-sh="cancel">Close</button></div>`, "[data-sh]");
   sheet.querySelector("[data-sh=cancel]").onclick = closeSheet; }
@@ -894,10 +901,11 @@ watch();
 return {
   setData(r, keepEdits) { apply(r, keepEdits); },
   cur() { return curId; },
+  openPlan(id) { if (id && id !== curId && plans.some((x) => x.id === id)) doOp("get", { plan_id: id }); },
   setCaps(c, r) { caps = c || {}; if (r && r.plans) plans = r.plans; },
   tick() { if (!loaded) return; clockNow(); if (cardMode) return renderCard(opts_last); if (!busy()) _render(); queueFit(); },
   card(o) { opts_last = o; renderCard(o); queueFit(); },
-  pending() { return !!saveT && JSON.stringify(plan) !== savedJson; },
+  pending() { return !!saveT && (JSON.stringify(plan) !== savedJson || !!renameIds); },
   destroy() { window.removeEventListener("resize", queueFit); document.removeEventListener("keydown", onKey); fitObs.disconnect(); clearTimeout(saveT); },
 };
 }

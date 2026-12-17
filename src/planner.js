@@ -26,12 +26,19 @@ class EnergyPlannerPanel extends HTMLElement {
   set narrow(v) { this._narrow = v; this._menu(); }
   set panel(v) { this._panel = v; }
   // live: refresh on the minute, every minute
-  connectedCallback() { const next = () => { this._t = setTimeout(() => { this._refresh(); next(); }, 60000 - (Date.now() % 60000) + 250); }; clearTimeout(this._t); next(); }
-  disconnectedCallback() { clearTimeout(this._t); if (this._ed) { this._ed.destroy(); this._ed = null; } }
+  connectedCallback() { const next = () => { this._t = setTimeout(() => { this._refresh(); next(); }, 60000 - (Date.now() % 60000) + 250); }; clearTimeout(this._t); next();
+    if (!this._loc) { this._loc = () => this._fromUrl(); window.addEventListener("location-changed", this._loc); window.addEventListener("popstate", this._loc); }
+    this._fromUrl(); }
+  _fromUrl() {   // ?plan=<id> from the device page's Visit link: open that plan, then tidy the address
+    const want = new URLSearchParams(location.search).get("plan");
+    if (!want || location.pathname !== "/energy-planner") return;
+    history.replaceState(history.state, "", location.pathname);
+    if (this._ed) this._ed.openPlan(want); else this._want = want; }
+  disconnectedCallback() { clearTimeout(this._t); if (this._loc) { window.removeEventListener("location-changed", this._loc); window.removeEventListener("popstate", this._loc); this._loc = null; } if (this._ed) { this._ed.destroy(); this._ed = null; } }
   _menu() { const m = this.shadowRoot.querySelector("ha-menu-button"); if (m) { m.hass = this._hass; m.narrow = this._narrow; } }
   async _load() {
     let r;
-    const want = new URLSearchParams(location.search).get("plan");   // the device page's "Visit" link names a plan
+    const want = this._want || new URLSearchParams(location.search).get("plan"); this._want = null;   // the device page's "Visit" link names a plan
     try { r = await this._hass.callWS({ type: "energy_planner/get", ...(want ? { plan_id: want } : {}) }).catch(() => this._hass.callWS({ type: "energy_planner/get" })); }
     catch (e) { this.shadowRoot.innerHTML = `<style>${CSS}</style><div class="topbar"><ha-menu-button></ha-menu-button><h1>Energy Planner</h1></div><div class="err">Energy Planner isn't set up. Add the integration in Settings → Devices &amp; services.</div>`; this._menu(); return; }
     this.shadowRoot.innerHTML = `<style>${CSS}</style>
@@ -43,7 +50,7 @@ class EnergyPlannerPanel extends HTMLElement {
     this.setAttribute("data-theme", themeFor(this));
     this._ed = mountEditor(this.shadowRoot, {
       hass: () => this._hass,
-      save: (plan, plan_id, rename_ids) => this._hass.callWS({ type: "energy_planner/save", plan, plan_id, ...(rename_ids ? { rename_ids: true } : {}) }),
+      save: (plan, plan_id, id_prefix) => this._hass.callWS({ type: "energy_planner/save", plan, plan_id, ...(id_prefix ? { id_prefix } : {}) }),
       op: (type, data) => this._hass.callWS({ type: "energy_planner/" + type, ...data }),
       open: () => {},
     }, false);

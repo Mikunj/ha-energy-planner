@@ -29,7 +29,7 @@ const store={items:[{id:"main",plan}]};window.__store=store;const slug=n=>n.toLo
 const view=id=>{const it=store.items.find(x=>x.id===id)||store.items[0];return{plan:it.plan,plan_id:it.id,plans:store.items.map(x=>({id:x.id,name:x.plan.name,entities:{buy:"sensor."+(x.ids||slug(x.plan.name))+"_buy_price",sell:"sensor."+(x.ids||slug(x.plan.name))+"_sell_price"}})),caps,time_zone:params.get('tz')||'Australia/Melbourne',currency:params.get('cur')||'AUD'}};
 const hass={states,callWS:async m=>{const t=m.type.split('/')[1];const cl=o=>JSON.parse(JSON.stringify(o));
 if(m.plan_id&&!store.items.some(x=>x.id===m.plan_id))throw new Error("That plan doesn't exist any more");
-if(t==='save'){window.__saved.push(cl(m.plan));const it=store.items.find(x=>x.id===m.plan_id)||store.items[0];it.plan=cl(m.plan);return view(it.id)}
+if(t==='save'){window.__saved.push(cl(m.plan));const it=store.items.find(x=>x.id===m.plan_id)||store.items[0];it.plan=cl(m.plan);if(m.id_prefix)it.ids=m.id_prefix;return view(it.id)}
 if(t==='plan_create'){const src=m.copy_from&&store.items.find(x=>x.id===m.copy_from);const np=src?cl(src.plan):cl(plan);if(!src&&m.template==='blank'){np.buy={base:{id:"std",label:"Standard",price:0.3},rates:[]};np.extras=[]}np.name=m.name||(src?src.plan.name+" copy":m.template==='blank'?"New plan":"GloBird ZeroHero (2)");const id="p"+Date.now();store.items.push({id,plan:np,ids:m.id_prefix});return view(id)}
 if(t==='plan_delete'){store.items=store.items.filter(x=>x.id!==m.plan_id);return view()}
 return view(m.plan_id)}};

@@ -226,7 +226,7 @@ class Hub:
             if new != ent.entity_id:
                 reg.async_update_entity(ent.entity_id, new_entity_id=new)
 
-    async def async_save(self, plan_id: str, plan: dict[str, Any], rename_ids: bool = False) -> str:
+    async def async_save(self, plan_id: str, plan: dict[str, Any], id_prefix: str | None = None) -> str:
         p = self.planners[plan_id]
         clean = tariff.sanitize_plan(plan)
         clean["name"] = unique_name(clean.get("name"), self.names(plan_id))
@@ -236,10 +236,10 @@ class Hub:
         await self.persist()
         if renamed:  # the device and entity names follow the plan name
             await self._apply(lambda: self.hass.config_entries.async_update_subentry(self.entry, sub, title=clean["name"]))
-        if rename_ids:
+        if id_prefix:  # sensor ids you chose (they don't follow renames on their own)
             hub = _hub(self.hass)
             if hub and plan_id in hub.planners:
-                hub.rename_entity_ids(hub.planners[plan_id])
+                hub.rename_entity_ids(hub.planners[plan_id], id_prefix)
         return plan_id
 
     async def async_create(self, template: str | None, copy_from: str | None, name: str | None, id_prefix: str | None = None) -> str:
@@ -404,7 +404,7 @@ async def _run(hass, connection, msg, op) -> None:
 
 
 @websocket_api.websocket_command(
-    {vol.Required("type"): "energy_planner/save", vol.Required("plan"): dict, vol.Optional("plan_id"): str, vol.Optional("rename_ids"): bool}
+    {vol.Required("type"): "energy_planner/save", vol.Required("plan"): dict, vol.Optional("plan_id"): str, vol.Optional("id_prefix"): str}
 )
 @websocket_api.require_admin
 @websocket_api.async_response
@@ -413,7 +413,7 @@ async def ws_save(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
         p = hub.get(msg.get("plan_id"))
         if p is None:
             raise HomeAssistantError("That plan doesn't exist any more")
-        return await hub.async_save(p.plan_id, msg["plan"], msg.get("rename_ids", False))
+        return await hub.async_save(p.plan_id, msg["plan"], msg.get("id_prefix"))
     await _run(hass, connection, msg, op)
 
 
