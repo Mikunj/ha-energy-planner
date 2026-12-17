@@ -304,6 +304,21 @@ def test_rename_can_also_change_the_sensor_ids():
     assert "sensor.other_buy_price" in ENTS, "other plans' sensors are left alone"
 
 
+
+def test_new_plan_with_chosen_name_and_sensor_ids():
+    hass, entry = fresh()
+    ENTS.clear()
+    orig = ep.Hub.rename_entity_ids
+    calls = []
+    ep.Hub.rename_entity_ids = lambda self, p, base=None: calls.append((p.title, base))
+    try:
+        a = run(hub(hass).async_create("blank", None, "Beach house", "beach"))
+        b = run(hub(hass).async_create("blank", None, "Flat", "flat"))
+    finally:
+        ep.Hub.rename_entity_ids = orig
+    assert hub(hass).planners[a].title == "Beach house" and calls == [("Beach house", "beach")], "ids only change when they differ from the name"
+
+
 if __name__ == "__main__":
     n = 0
     for k, v in list(globals().items()):

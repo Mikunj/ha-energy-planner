@@ -482,6 +482,8 @@ input.rng:focus-visible::-moz-range-thumb { box-shadow:0 0 0 3px var(--card-back
 .chk input { width:18px; height:18px; margin:1px 0 0; accent-color:var(--primary-color); flex:none; }
 .chk small { display:block; font-size:12px; color:var(--secondary-text-color); margin-top:3px; line-height:1.45; }
 .tbx .tb-btn .i.sm { width:20px; height:20px; }
+.sh-body .hint b { color:var(--primary-text-color); font-weight:500; }
+.minput #ni { font-family:var(--code-font-family,ui-monospace,monospace); font-size:15px; }
 `;
 
 function openPanel() {
@@ -1182,8 +1184,7 @@ function renderTop() {
   if (!tbx) return;
   const NEW = [["blank", "Blank plan", "Start from one price"], ["globird_zerohero", "GloBird ZeroHero example", "Peak, free and feed-in times filled in"], ["copy", `Copy of “${esc(plan.name)}”`, "Same prices, edit from there"]];
   tbx.innerHTML = `<div class="tb-pick"><button class="tb-cur" data-tb="pick" aria-haspopup="listbox" aria-expanded="${menu === "pick"}" aria-label="Plan: ${esc(plan.name)}. Switch plan"><span class="tb-nm">${esc(plan.name)}</span>${ic("chev", "tb-chev")}</button>
-      ${menu === "pick" ? `<div class="tb-menu" role="listbox" aria-label="Plans">${plans.map((x) => `<button role="option" aria-selected="${x.id === curId}" data-pl="${x.id}"><span class="tm-t">${esc(x.name)}</span><span class="tm-s">${esc(sensorOf(x))}</span>${x.id === curId ? ic("check", "tm-ok") : ""}</button>`).join("")}
-        <button class="tm-add" data-tb="new">${ic("plus", "sm")}New plan</button></div>` : ""}</div>
+      ${menu === "pick" ? `<div class="tb-menu" role="listbox" aria-label="Plans">${plans.map((x) => `<button role="option" aria-selected="${x.id === curId}" data-pl="${x.id}"><span class="tm-t">${esc(x.name)}</span><span class="tm-s">${esc(sensorOf(x))}</span>${x.id === curId ? ic("check", "tm-ok") : ""}</button>`).join("")}</div>` : ""}</div>
     <button class="tb-btn" data-open-name title="Edit plan" aria-label="Edit plan">${ic("pencil", "sm")}</button>
     <span class="tb-sp"></span>
     <div class="tb-pick"><button class="tb-btn" data-tb="new" aria-haspopup="menu" aria-expanded="${menu === "new"}" aria-label="New plan">${ic("plus")}<span class="tb-lbl">New plan</span></button>
@@ -1194,7 +1195,7 @@ if (tbx) {
   tbx.addEventListener("click", (e) => {
     const t = e.target.closest("[data-tb]"), pl = e.target.closest("[data-pl]"), nw = e.target.closest("[data-new]");
     if (pl) { setMenu(null); if (pl.dataset.pl !== curId) doOp("get", { plan_id: pl.dataset.pl }); return; }
-    if (nw) { const k = nw.dataset.new; setMenu(null); return doOp("plan_create", k === "copy" ? { copy_from: curId } : { template: k }, "Plan added, with its own sensors"); }
+    if (nw) { setMenu(null); opener = tbx.querySelector("[data-tb=new]"); return openNew(nw.dataset.new); }
     if (e.target.closest("[data-open-name]")) { setMenu(null); opener = e.target.closest("button"); return openName(); }
     if (t) return setMenu(menu === t.dataset.tb ? null : t.dataset.tb);
   });
@@ -1205,6 +1206,32 @@ if (tbx) {
     if ((e.key === "ArrowDown" || e.key === "ArrowUp") && menu) { e.preventDefault(); const it = [...tbx.querySelectorAll(".tb-menu button")], i = it.indexOf(root.activeElement); const n = it[(i + (e.key === "ArrowDown" ? 1 : -1) + it.length) % it.length]; if (n) n.focus(); }
   });
 }
+
+const idSlug = (x) => (x || "").toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+function openNew(kind) {
+  const taken = new Set(plans.map((x) => x.name));
+  const uniq = (n) => { let o = n, i = 2; while (taken.has(o)) o = `${n} (${i++})`; return o; };
+  const from = { blank: "A blank plan", globird_zerohero: "The GloBird ZeroHero example", copy: `A copy of “${esc(plan.name)}”` }[kind];
+  D = { name: uniq(kind === "copy" ? `${plan.name} copy` : kind === "blank" ? "New plan" : "GloBird ZeroHero"), ids: null };
+  const usedIds = new Set(plans.map((x) => ((x.entities && x.entities.buy) || "").replace(/^sensor\./, "").replace(/_buy_price$/, "")));
+  show(`<div class="sh-head"><h2 id="shTitle">New plan</h2></div><div class="sh-body">
+    <div class="hint">Starting from: <b>${from}</b>. You can change everything afterwards.</div>
+    <div><div class="lbl"><label for="nn">Name</label></div><div class="minput"><input id="nn" value="${esc(D.name)}" autocomplete="off"></div></div>
+    <div><div class="lbl"><label for="ni">Sensor ids</label></div><div class="minput"><span>sensor.</span><input id="ni" value="${idSlug(D.name)}" autocomplete="off" spellcheck="false"><span>_buy_price</span></div>
+      <div class="hint" id="nih" style="margin-top:6px"></div></div>
+  </div><div class="sh-actions"><span class="spacer"></span><button class="btn" data-sh="cancel">Cancel</button><button class="btn fill" data-sh="create">Create plan</button></div>`, "#nn");
+  const nn = sheet.querySelector("#nn"), ni = sheet.querySelector("#ni"), nih = sheet.querySelector("#nih");
+  const upd = () => { const id = idSlug(ni.value) || idSlug(nn.value) || "plan";
+    nih.innerHTML = usedIds.has(id) ? `Another plan already uses <code>${id}</code>, so these get <code>_2</code> on the end.`
+      : `Its sensors: <code>sensor.${id}_buy_price</code>, <code>sensor.${id}_sell_price</code>, <code>sensor.${id}_battery_plan</code> and more.`; };
+  nn.oninput = () => { D.name = nn.value; if (D.ids == null) ni.value = idSlug(nn.value); upd(); };
+  ni.oninput = () => { D.ids = ni.value; upd(); };
+  ni.onblur = () => { ni.value = idSlug(ni.value) || idSlug(nn.value); };
+  upd();
+  sheet.querySelector("[data-sh=cancel]").onclick = closeSheet;
+  sheet.querySelector("[data-sh=create]").onclick = () => {
+    const name = nn.value.trim() || "New plan", id = idSlug(ni.value) || idSlug(name);
+    doOp("plan_create", { ...(kind === "copy" ? { copy_from: curId } : { template: kind }), name, id_prefix: id }, `“${name}” added`); }; }
 
 function openName() {
   D = { name: plan.name };

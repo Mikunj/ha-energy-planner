@@ -210,11 +210,11 @@ class Hub:
         change()
         await self.hass.config_entries.async_reload(self.entry.entry_id)
 
-    def rename_entity_ids(self, p: Planner) -> None:
+    def rename_entity_ids(self, p: Planner, base: str | None = None) -> None:
         """Give a plan's entities ids that match its name, like renaming a device in Settings offers to.
         Only on request: the Energy dashboard, cards and automations keep using the old ids until re-pointed."""
         reg = er.async_get(self.hass)
-        base = slugify(p.title)
+        base = slugify(base or p.title) or slugify(p.title)
         for ent in er.async_entries_for_config_entry(reg, self.entry.entry_id):
             if not ent.unique_id.startswith(f"{p.prefix}_") or not ent.original_name:
                 continue
@@ -242,7 +242,7 @@ class Hub:
                 hub.rename_entity_ids(hub.planners[plan_id])
         return plan_id
 
-    async def async_create(self, template: str | None, copy_from: str | None, name: str | None) -> str:
+    async def async_create(self, template: str | None, copy_from: str | None, name: str | None, id_prefix: str | None = None) -> str:
         if copy_from and copy_from in self.planners:
             data, default = {CONF_COPY_FROM: copy_from}, f"{self.planners[copy_from].title} copy"
         else:
@@ -250,6 +250,9 @@ class Hub:
             data, default = {CONF_TEMPLATE: template}, ("New plan" if template == "blank" else tariff.TEMPLATES[template]()["name"])
         sub = ConfigSubentry(data=MappingProxyType(data), subentry_type=SUBENTRY_PLAN, title=unique_name(name or default, self.names()), unique_id=None)
         await self._apply(lambda: self.hass.config_entries.async_add_subentry(self.entry, sub))
+        hub = _hub(self.hass)  # after the reload
+        if id_prefix and hub and sub.subentry_id in hub.planners and slugify(id_prefix) != slugify(sub.title):
+            hub.rename_entity_ids(hub.planners[sub.subentry_id], id_prefix)  # sensor ids you chose, not ones from the name
         return sub.subentry_id
 
     async def async_delete(self, plan_id: str) -> None:
@@ -415,12 +418,12 @@ async def ws_save(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
 
 
 @websocket_api.websocket_command(
-    {vol.Required("type"): "energy_planner/plan_create", vol.Optional("template"): str, vol.Optional("copy_from"): str, vol.Optional("name"): str}
+    {vol.Required("type"): "energy_planner/plan_create", vol.Optional("template"): str, vol.Optional("copy_from"): str, vol.Optional("name"): str, vol.Optional("id_prefix"): str}
 )
 @websocket_api.require_admin
 @websocket_api.async_response
 async def ws_plan_create(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
-    await _run(hass, connection, msg, lambda hub: hub.async_create(msg.get("template"), msg.get("copy_from"), msg.get("name")))
+    await _run(hass, connection, msg, lambda hub: hub.async_create(msg.get("template"), msg.get("copy_from"), msg.get("name"), msg.get("id_prefix")))
 
 
 @websocket_api.websocket_command({vol.Required("type"): "energy_planner/plan_delete", vol.Required("plan_id"): str})

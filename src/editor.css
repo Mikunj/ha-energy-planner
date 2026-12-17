@@ -479,3 +479,5 @@ input.rng:focus-visible::-moz-range-thumb { box-shadow:0 0 0 3px var(--card-back
 .chk input { width:18px; height:18px; margin:1px 0 0; accent-color:var(--primary-color); flex:none; }
 .chk small { display:block; font-size:12px; color:var(--secondary-text-color); margin-top:3px; line-height:1.45; }
 .tbx .tb-btn .i.sm { width:20px; height:20px; }
+.sh-body .hint b { color:var(--primary-text-color); font-weight:500; }
+.minput #ni { font-family:var(--code-font-family,ui-monospace,monospace); font-size:15px; }
