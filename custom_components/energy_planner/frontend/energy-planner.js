@@ -451,7 +451,6 @@ input.rng:focus-visible::-moz-range-thumb { box-shadow:0 0 0 3px var(--card-back
 .tpl { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
 .tpl .lbl { width:100%; }
 .tpl .btn { border:1px solid var(--divider-color); min-height:40px; }
-.tpl .btn.armed { color:var(--error-color); border-color:var(--error-color); }
 
 /* ---------- toolbar: plan picker, new, edit ---------- */
 .tbx { flex:1; min-width:0; display:flex; align-items:center; gap:2px; }
@@ -486,6 +485,14 @@ input.rng:focus-visible::-moz-range-thumb { box-shadow:0 0 0 3px var(--card-back
 .sh-body .hint b { color:var(--primary-text-color); font-weight:500; }
 .minput #ni { font-family:var(--code-font-family,ui-monospace,monospace); font-size:15px; }
 .btn.danger:disabled { opacity:.45; cursor:not-allowed; }
+.cscrim { position:fixed; inset:0; z-index:30; display:flex; align-items:center; justify-content:center; padding:24px; background:rgba(0,0,0,.32); }
+.confirm { width:min(400px, 100%); background:var(--card-background-color); color:var(--primary-text-color); border-radius:var(--ha-dialog-border-radius, 24px); padding:24px 24px 16px; box-shadow:0 12px 40px rgba(0,0,0,.3); }
+.confirm h2 { margin:0 0 12px; font-size:22px; font-weight:400; line-height:1.3; }
+.confirm p { margin:0 0 20px; font-size:14.5px; line-height:1.5; color:var(--secondary-text-color); }
+.cf-actions { display:flex; justify-content:flex-end; gap:8px; }
+.cf-actions .btn { border:0; background:none; color:var(--primary-color); font-weight:500; }
+.cf-actions .cf-yes { color:var(--error-color); }
+.cf-actions .btn:hover { background:color-mix(in srgb, currentColor 8%, transparent); }
 `;
 
 function openPanel() {
@@ -1030,7 +1037,22 @@ function batTimes() {
 
 /* ================================================================ sheets */
 function show(html, focusSel) { sheet.innerHTML = html; scrim.classList.add("open"); const f = sheet.querySelector(focusSel || "input,button"); if (f) setTimeout(() => f.focus(), 30); }
-function closeSheet() { scrim.classList.remove("open"); D = null; if (opener && root.contains(opener)) opener.focus(); }
+/* Home Assistant style confirmation: title, one line, Cancel and a red action. Sits over the sheet; Cancel goes back to it. */
+let cnf = null;
+function confirmBox(title, text, action, onYes) {
+  closeConfirm();
+  const back = root.activeElement;
+  cnf = document.createElement("div"); cnf.className = "cscrim";
+  cnf.innerHTML = `<div class="confirm" role="alertdialog" aria-modal="true" aria-labelledby="cfT" aria-describedby="cfX"><h2 id="cfT">${title}</h2><p id="cfX">${text}</p>
+    <div class="cf-actions"><button class="btn" data-cf="no">Cancel</button><button class="btn cf-yes" data-cf="yes">${action}</button></div></div>`;
+  (scrim.parentNode || root).appendChild(cnf);
+  const done = () => { closeConfirm(); if (back && back.focus) back.focus(); };
+  cnf.onclick = (e) => { if (e.target === cnf) done(); };
+  cnf.querySelector("[data-cf=no]").onclick = done;
+  cnf.querySelector("[data-cf=yes]").onclick = () => { closeConfirm(); onYes(); };
+  setTimeout(() => cnf && cnf.querySelector("[data-cf=no]").focus(), 30); }
+function closeConfirm() { if (cnf) { cnf.remove(); cnf = null; } }
+function closeSheet() { closeConfirm(); scrim.classList.remove("open"); D = null; if (opener && root.contains(opener)) opener.focus(); }
 function actions(del, delLabel = "Delete") { return `<div class="sh-actions">${del ? `<button class="btn danger" data-sh="delete">${delLabel}</button>` : ""}<span class="spacer"></span><button class="btn" data-sh="cancel">Cancel</button><button class="btn fill" data-sh="save">Save</button></div>`; }
 function wireActions(onSave, onDelete) {
   sheet.querySelector("[data-sh=cancel]").onclick = closeSheet;
@@ -1255,11 +1277,12 @@ function openName() {
     <div class="tpl"><div class="lbl">Or start again from</div><button class="btn" data-tpl="blank">A blank plan</button><button class="btn" data-tpl="zh">GloBird ZeroHero example</button></div></div>${actions(true, "Delete plan")}`, "#pn");
   const del = sheet.querySelector("[data-sh=delete]");
   if (plans.length < 2) { del.disabled = true; del.title = "You need at least one plan. Add another one first."; }
-  if (del) del.onclick = () => { if (!del.classList.contains("armed")) { del.classList.add("armed"); del.textContent = "Tap again: delete it and its sensors"; return; } doOp("plan_delete", { plan_id: curId }, "Plan deleted"); };
-  sheet.querySelectorAll("[data-tpl]").forEach((b) => (b.onclick = () => {
-    if (!b.classList.contains("armed")) { sheet.querySelectorAll("[data-tpl]").forEach((x) => { x.classList.remove("armed"); x.textContent = x.dataset.tpl === "zh" ? "GloBird ZeroHero example" : "A blank plan"; }); b.classList.add("armed"); b.textContent = "Tap again to replace this plan"; return; }
-    const keep = plan.bat; plan = b.dataset.tpl === "zh" ? zeroHero() : blankPlan(); plan.bat = { ...plan.bat, connected: keep.connected, reserve: keep.reserve };
-    closeSheet(); render(); toast("Plan replaced"); }));
+  if (del) del.onclick = () => confirmBox(`Delete “${esc(plan.name)}”?`, "This plan, its device and its sensors will be permanently deleted. Anything using those sensors will stop working.", "Delete",
+    () => doOp("plan_delete", { plan_id: curId }, `“${plan.name}” deleted`));
+  sheet.querySelectorAll("[data-tpl]").forEach((b) => (b.onclick = () => confirmBox("Replace this plan's prices?",
+    `All of “${esc(plan.name)}”'s prices and times will be replaced with ${b.dataset.tpl === "zh" ? "the GloBird ZeroHero example" : "a blank plan"}. Its name, sensors and battery settings stay.`, "Replace", () => {
+    const keep = plan.bat, nm = plan.name; plan = b.dataset.tpl === "zh" ? zeroHero() : blankPlan(); plan.name = nm; plan.bat = { ...plan.bat, connected: keep.connected, reserve: keep.reserve };
+    closeSheet(); render(); toast("Plan replaced"); })));
   const pi = sheet.querySelector("#pi"), pih = sheet.querySelector("#pih");
   const upd = () => { if (!pi) return; const id = idSlug(pi.value) || cur;
     pih.innerHTML = id === cur ? `Its sensors: <code>sensor.${id}_buy_price</code>, <code>sensor.${id}_sell_price</code> and more. Pick them in the Energy dashboard, a card or an automation.`
@@ -1388,7 +1411,7 @@ app.addEventListener("change", (e) => { const t = e.target, k = t.dataset.bat; i
     if (!B.windows.length) B.windows = seedWins(); B.auto = false; rerender("bAuto"); return toast("Now you can change the times"); }
   if (k === "xbonus") { B.exportBonus = t.checked; rerender("bX"); return toast(t.checked ? "The battery will also export during your bonus window" : "No longer exporting during your bonus window"); } });
 scrim.addEventListener("click", (e) => { if (e.target === scrim) closeSheet(); });
-var onKey = (e) => { if (e.key === "Escape" && scrim && scrim.classList.contains("open")) closeSheet(); };
+var onKey = (e) => { if (e.key !== "Escape") return; if (cnf) { e.stopPropagation(); closeConfirm(); const d = sheet.querySelector("[data-sh=delete]"); if (d) d.focus(); return; } if (scrim && scrim.classList.contains("open")) closeSheet(); };
 }
 let tt; function toast(m) { const t = root.getElementById("toast"); t.textContent = m; t.classList.add("show"); clearTimeout(tt); tt = setTimeout(() => t.classList.remove("show"), 2800); }
 
