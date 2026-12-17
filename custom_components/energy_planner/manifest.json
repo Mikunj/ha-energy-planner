@@ -1,0 +1,13 @@
+{
+  "domain": "energy_planner",
+  "name": "Energy Planner",
+  "codeowners": ["@Mikunj"],
+  "config_flow": true,
+  "dependencies": ["frontend", "http", "panel_custom", "websocket_api"],
+  "documentation": "https://github.com/Mikunj/ha-energy-planner",
+  "integration_type": "service",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/Mikunj/ha-energy-planner/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}

@@ -1,0 +1,20 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--primary-color:#03a9f4;--accent-color:#ff9800;--primary-text-color:#212121;--secondary-text-color:#727272;--disabled-text-color:#bdbdbd;--primary-background-color:#fafafa;--secondary-background-color:#e5e5e5;--card-background-color:#fff;--divider-color:rgba(0,0,0,.12);--ha-card-border-radius:12px;--ha-card-border-color:#e0e0e0;--success-color:#43a047;--warning-color:#ffa600;--error-color:#db4437;--info-color:#039be5;--purple-color:#926bc7;--text-primary-color:#fff;--mdc-dialog-scrim-color:rgba(0,0,0,.32)}
+.dark{--primary-text-color:#e1e1e1;--secondary-text-color:#9b9b9b;--primary-background-color:#111;--secondary-background-color:#282828;--card-background-color:#1c1c1c;--divider-color:rgba(225,225,225,.12);--ha-card-border-color:rgba(225,225,225,.12);--disabled-text-color:#6f6f6f}
+body{margin:0;background:var(--primary-background-color);font-family:Roboto,sans-serif;color:var(--primary-text-color)}
+ha-card{display:block;background:var(--card-background-color);border-radius:12px;border:1px solid var(--ha-card-border-color)}
+#c{max-width:420px;margin:16px auto}
+</style></head><body>
+<div id="c"></div><energy-planner-panel id="p"></energy-planner-panel>
+<script src="/custom_components/energy_planner/frontend/energy-planner.js"></script>
+<script>
+const params=new URLSearchParams(location.search);
+if(params.get('dark')){document.body.classList.add('dark');document.documentElement.classList.add('dark');}
+window.__saved=[];
+const plan={name:"GloBird ZeroHero",imp:0.308,exp:0,split:false,days:{week:[{id:"free",label:"Free",start:660,end:840,imp:0,exp:0},{id:"peak",label:"Peak",start:960,end:1380,imp:0.407,exp:0.02}],weekend:null},bonus:{on:true,name:"ZeroHero credit",amount:1,start:1080,end:1260,limit:0.03},supply:{on:false,amount:0},bat:{connected:false,auto:true,reserve:20,windows:[]}};
+const hass={callWS:async m=>{if(m.type==='energy_planner/save'){window.__saved.push(JSON.parse(JSON.stringify(m.plan)));return{}}return{plan}}};
+const card=document.createElement('energy-planner-card');card.setConfig({show_strip:true,show_battery:true});card.hass=hass;document.getElementById('c').appendChild(card);
+const p=document.getElementById('p');p.hass=hass;p.narrow=false;
+if(params.get('card')==='only')p.style.display='none';else document.getElementById('c').style.display='none';
+</script></body></html>
