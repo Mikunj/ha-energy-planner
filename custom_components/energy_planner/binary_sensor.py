@@ -1,18 +1,22 @@
-"""Binary sensors for automations: free power and the credit window."""
+"""Binary sensors for automations: free power, the credit window and the export top-up."""
 from __future__ import annotations
+
+from typing import Any
 
 from homeassistant.components.binary_sensor import BinarySensorEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
+from . import tariff
 from .const import DOMAIN
 from .entity import PlannerEntity
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
     p = hass.data[DOMAIN][entry.entry_id]
-    async_add_entities([FreePower(p, entry.entry_id), CreditWindow(p, entry.entry_id)])
+    e = entry.entry_id
+    async_add_entities([FreePower(p, e), CreditWindow(p, e), ExportTopUp(p, e)])
 
 
 class FreePower(PlannerEntity, BinarySensorEntity):
@@ -23,7 +27,7 @@ class FreePower(PlannerEntity, BinarySensorEntity):
 
     @property
     def is_on(self) -> bool:
-        return self.planner.snap["price"]["imp"] <= 0.0005
+        return self.planner.snap["price"]["buy"]["price"] <= tariff.FREE
 
 
 class CreditWindow(PlannerEntity, BinarySensorEntity):
@@ -37,6 +41,34 @@ class CreditWindow(PlannerEntity, BinarySensorEntity):
         return self.planner.snap["credit"]
 
     @property
-    def extra_state_attributes(self):
-        b = self.planner.plan["bonus"]
-        return {"name": b["name"], "amount": b["amount"], "max_kwh_per_hour": b["limit"], "enabled": b["on"]}
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {
+            "credits": [
+                {"name": x["label"], "amount": x["amount"], "max_kwh_per_hour": x["limit_kwh_h"]}
+                for x in self.planner.plan["extras"] if x["type"] == "daily_credit"
+            ]
+        }
+
+
+class ExportTopUp(PlannerEntity, BinarySensorEntity):
+    """On while an export top-up window is open and still paying (its kWh cap not used up)."""
+
+    _attr_icon = "mdi:transmission-tower-export"
+
+    def __init__(self, planner, entry_id):
+        super().__init__(planner, entry_id, "export_top_up", "export_top_up")
+
+    @property
+    def is_on(self) -> bool:
+        return bool(self.planner.snap["price"]["sell"]["bonus"])
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        paying = self.planner.snap["price"]["sell"]["bonus"]
+        caps = [self.planner.caps.get(b["id"], {}) for b in paying]
+        return {
+            "name": ", ".join(b["label"] for b in paying) or None,
+            "extra_price": round(sum(b["price"] for b in paying), 5),
+            "window_open": self.planner.snap["bonus_open"],
+            "kwh_left": next((c["remaining"] for c in caps if c.get("remaining") is not None), None),
+        }

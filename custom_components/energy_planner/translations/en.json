@@ -49,8 +49,11 @@
       "sell_price": {
         "name": "Sell price"
       },
-      "price_period": {
-        "name": "Price period"
+      "buy_period": {
+        "name": "Buy period"
+      },
+      "sell_period": {
+        "name": "Sell period"
       },
       "next_price_change": {
         "name": "Next price change"
@@ -59,7 +62,8 @@
         "name": "Battery plan",
         "state": {
           "charge": "Charge",
-          "discharge": "Discharge",
+          "use": "Use for the house",
+          "export": "Export to the grid",
           "hold": "Hold"
         }
       },
@@ -73,6 +77,9 @@
       },
       "credit_window": {
         "name": "Credit window"
+      },
+      "export_top_up": {
+        "name": "Export top-up"
       }
     }
   }

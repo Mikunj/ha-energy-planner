@@ -49,15 +49,52 @@ class Planner:
         self.currency = currency
         self.snap: dict[str, Any] = {}
         self._unsub = None
+        # Export top-ups with a kWh cap: the meter reading when each window opened, and the kWh used so far.
+        self._cap_base: dict[str, float] = {}
+        self.caps: dict[str, dict[str, Any]] = {}
         self.refresh()
+
+    def _meter(self, entity_id: str) -> float | None:
+        state = self.hass.states.get(entity_id)
+        try:
+            return float(state.state) if state is not None else None
+        except (TypeError, ValueError):
+            return None
+
+    def _bonus_allowed(self, now: datetime) -> set[str]:
+        """Ids of export top-ups that still pay: window open and, when capped, kWh left in this window."""
+        caps: dict[str, dict[str, Any]] = {}
+        open_ids = {x["id"] for x in tariff.active_bonuses(self.plan, now)}
+        allowed = set(open_ids)
+        for x in self.plan["extras"]:
+            if x["type"] != "export_bonus" or not x.get("cap_kwh"):
+                continue
+            if x["id"] not in open_ids:
+                self._cap_base.pop(x["id"], None)  # window closed: the count starts again next time
+                continue
+            reading = self._meter(x["cap_sensor"]) if x.get("cap_sensor") else None
+            if reading is None:
+                caps[x["id"]] = {"counting": False, "used": None, "remaining": None}
+                continue
+            base = self._cap_base.get(x["id"])
+            if base is None or reading < base:  # first look in this window, or a daily meter reset
+                base = self._cap_base[x["id"]] = reading if base is None else 0.0
+            used = max(reading - base, 0.0)
+            remaining = max(x["cap_kwh"] - used, 0.0)
+            caps[x["id"]] = {"counting": True, "used": round(used, 3), "remaining": round(remaining, 3)}
+            if remaining <= 0:
+                allowed.discard(x["id"])
+        self.caps = caps
+        return allowed
 
     def refresh(self, now: datetime | None = None) -> None:
         now = now or dt_util.now()
         self.snap = {
             "now": now,
-            "price": tariff.price_state(self.plan, now),
+            "price": tariff.price_state(self.plan, now, self._bonus_allowed(now)),
             "battery": tariff.battery_state(self.plan, now),
             "credit": tariff.credit_active(self.plan, now),
+            "bonus_open": bool(tariff.active_bonuses(self.plan, now)),
         }
 
     @callback
@@ -77,27 +114,23 @@ class Planner:
 
     async def async_save(self, plan: dict[str, Any]) -> None:
         self.plan = tariff.sanitize_plan(plan)
+        self._cap_base.clear()
         await self._store.async_save(self.plan)
         self.refresh()
         async_dispatcher_send(self.hass, SIGNAL_UPDATE)
 
     def payload(self) -> dict[str, Any]:
-        """Everything the panel and card need, JSON-safe."""
-        price, bat = self.snap["price"], self.snap["battery"]
-        iso = lambda d: d.isoformat() if d else None  # noqa: E731
+        """Everything the panel and card need, JSON-safe. The front end draws the day itself from the plan."""
+        now = self.snap["now"]
         return {
             "plan": self.plan,
             "currency": self.currency,
-            "suggested": tariff.suggest_windows(self.plan),
-            "now": {
-                "price": {
-                    **{k: price[k] for k in ("label", "imp", "exp", "standard", "category")},
-                    "since": iso(price["since"]),
-                    "until": iso(price["until"]),
-                    "next": {**price["next"], "at": iso(price["next"]["at"])},
-                },
-                "battery": {**bat, "until": iso(bat["until"])},
-                "credit": self.snap["credit"],
+            "time_zone": str(self.hass.config.time_zone),
+            "clock": {"iso": now.isoformat(), "minute": now.hour * 60 + now.minute, "day": tariff.day_type(now.date())},
+            "caps": self.caps,
+            "battery": {
+                **{k: v for k, v in self.snap["battery"].items() if k != "until"},
+                "until": self.snap["battery"]["until"].isoformat() if self.snap["battery"]["until"] else None,
             },
         }
 
@@ -144,7 +177,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         plan = make()
         await store.async_save(plan)
     else:
-        plan = tariff.sanitize_plan(plan)
+        clean = tariff.sanitize_plan(plan)
+        if clean != plan:  # an older plan was upgraded: keep a copy of the original, save the new layout once
+            if plan.get("version") != tariff.VERSION:
+                await Store(hass, 1, f"{STORAGE_KEY}_v1_backup").async_save(plan)
+            await store.async_save(clean)
+        plan = clean
 
     planner = Planner(hass, store, plan, entry_currency(hass, entry))
     planner.start()

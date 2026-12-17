@@ -1,4 +1,4 @@
-"""Sensors: current prices, period, next change, battery action, daily supply charge."""
+"""Sensors: buy and sell price, their periods, next change, battery plan, daily supply charge."""
 from __future__ import annotations
 
 from typing import Any
@@ -17,15 +17,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
     p = hass.data[DOMAIN][entry.entry_id]
     e = entry.entry_id
     async_add_entities(
-        [
-            BuyPrice(p, e),
-            SellPrice(p, e),
-            PricePeriod(p, e),
-            NextChange(p, e),
-            BatteryPlan(p, e),
-            SupplyCharge(p, e),
-        ]
+        [BuyPrice(p, e), SellPrice(p, e), BuyPeriod(p, e), SellPeriod(p, e), NextChange(p, e), BatteryPlan(p, e), SupplyCharge(p, e)]
     )
+
+
+def _iso(d) -> str | None:
+    return d.isoformat() if d else None
 
 
 class _Price(PlannerEntity, SensorEntity):
@@ -36,6 +33,9 @@ class _Price(PlannerEntity, SensorEntity):
     def native_unit_of_measurement(self) -> str:
         return f"{self.planner.currency}/kWh"
 
+    def _lane(self, key: str) -> dict[str, Any]:
+        return self.planner.snap["price"][key]
+
 
 class BuyPrice(_Price):
     """What you pay per kWh right now (the bill calls it usage / import)."""
@@ -45,54 +45,77 @@ class BuyPrice(_Price):
 
     @property
     def native_value(self) -> float:
-        return round(self.planner.snap["price"]["imp"], 5)
+        return round(self._lane("buy")["price"], 5)
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        return {"category": self.planner.snap["price"]["category"]}
+        s = self._lane("buy")
+        n = s["next"] or {}
+        return {
+            "period": s["label"], "category": s["category"], "since": _iso(s["since"]), "until": _iso(s["until"]),
+            "next_period": n.get("label"), "next_price": n.get("price"),
+        }
 
 
 class SellPrice(_Price):
-    """What you earn per kWh exported right now (the bill calls it feed-in / export)."""
+    """What you earn per kWh exported right now, including an export top-up while it applies."""
 
     def __init__(self, planner, entry_id):
         super().__init__(planner, entry_id, "export_price", "sell_price")
 
     @property
     def native_value(self) -> float:
-        return round(self.planner.snap["price"]["exp"], 5)
-
-
-class PricePeriod(PlannerEntity, SensorEntity):
-    _attr_icon = "mdi:clock-time-four-outline"
-
-    def __init__(self, planner, entry_id):
-        super().__init__(planner, entry_id, "current_period", "price_period")
-
-    @property
-    def native_value(self) -> str:
-        return self.planner.snap["price"]["label"]
+        return round(self._lane("sell")["total"], 5)
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        p = self.planner.snap["price"]
-        now = self.planner.snap["now"]
+        s = self._lane("sell")
+        n = s["next"] or {}
         return {
-            "plan": self.planner.plan["name"],
-            "category": p["category"],
-            "until": p["until"].isoformat(),
-            "next_period": p["next"]["label"],
-            "next_import_price": p["next"]["imp"],
-            "next_export_price": p["next"]["exp"],
-            "credit_window_active": self.planner.snap["credit"],
-            "today": [
-                {k: b[k] for k in ("start", "end", "label", "imp", "exp")}
-                for b in tariff.day_schedule(self.planner.plan, now.date())
-            ],
+            "period": s["label"], "feed_in_price": s["price"], "top_up": [b["label"] for b in s["bonus"]],
+            "top_up_price": round(sum(b["price"] for b in s["bonus"]), 5), "until": _iso(s["until"]),
+            "next_period": n.get("label"), "next_price": n.get("price"),
         }
 
 
+class _Period(PlannerEntity, SensorEntity):
+    lane = "buy"
+
+    @property
+    def native_value(self) -> str:
+        return self.planner.snap["price"][self.lane]["label"]
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        s = self.planner.snap["price"][self.lane]
+        n = s["next"] or {}
+        return {
+            "plan": self.planner.plan["name"], "category": s["category"],
+            "since": _iso(s["since"]), "until": _iso(s["until"]),
+            "next_period": n.get("label"), "next_price": n.get("price"),
+            "today": tariff.day_schedule(self.planner.plan, self.planner.snap["now"].date())[self.lane],
+        }
+
+
+class BuyPeriod(_Period):
+    _attr_icon = "mdi:clock-time-four-outline"
+    lane = "buy"
+
+    def __init__(self, planner, entry_id):
+        super().__init__(planner, entry_id, "current_period", "buy_period")
+
+
+class SellPeriod(_Period):
+    _attr_icon = "mdi:solar-power"
+    lane = "sell"
+
+    def __init__(self, planner, entry_id):
+        super().__init__(planner, entry_id, "sell_period", "sell_period")
+
+
 class NextChange(PlannerEntity, SensorEntity):
+    """When the buy or sell price next changes, whichever comes first."""
+
     _attr_device_class = SensorDeviceClass.TIMESTAMP
     _attr_icon = "mdi:update"
 
@@ -101,22 +124,23 @@ class NextChange(PlannerEntity, SensorEntity):
 
     @property
     def native_value(self):
-        return self.planner.snap["price"]["until"]
+        ends = [s["until"] for s in self.planner.snap["price"].values() if s["until"]]
+        return min(ends) if ends else None
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        n = self.planner.snap["price"]["next"]
-        return {"next_period": n["label"], "next_import_price": n["imp"], "next_export_price": n["exp"]}
-
-
-_BATTERY_STATES = {"charging": "charge", "discharging": "discharge", "holding": "hold"}
+        out = {}
+        for lane, s in self.planner.snap["price"].items():
+            n = s["next"] or {}
+            out[f"next_{lane}_period"], out[f"next_{lane}_price"], out[f"{lane}_changes_at"] = n.get("label"), n.get("price"), _iso(s["until"])
+        return out
 
 
 class BatteryPlan(PlannerEntity, SensorEntity):
     """What the plan wants the battery to do right now. It only reports; automations act on it."""
 
     _attr_device_class = SensorDeviceClass.ENUM
-    _attr_options = list(_BATTERY_STATES.values())
+    _attr_options = ["charge", "use", "export", "hold"]
     _attr_icon = "mdi:battery-clock"
 
     def __init__(self, planner, entry_id):
@@ -124,19 +148,15 @@ class BatteryPlan(PlannerEntity, SensorEntity):
 
     @property
     def native_value(self) -> str:
-        return _BATTERY_STATES[self.planner.snap["battery"]["action"]]
+        return self.planner.snap["battery"]["action"]
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         b = self.planner.snap["battery"]
         return {
-            "target_soc": b["target"],
-            "reserve_soc": b["reserve"],
-            "charge_style": b["style"],
-            "max_charge_kw": b["max_kw"],
-            "until": b["until"].isoformat() if b["until"] else None,
-            "battery_connected": self.planner.plan["bat"]["connected"],
-            "follows_prices": self.planner.plan["bat"]["auto"],
+            "charge_to_percent": b["target"], "charge_style": b["style"], "max_power_kw": b["max_kw"],
+            "stop_export_at_percent": b["stop_at"], "reserve_percent": b["reserve"], "until": _iso(b["until"]),
+            "battery_connected": self.planner.plan["bat"]["connected"], "follows_prices": self.planner.plan["bat"]["auto"],
         }
 
 
@@ -148,8 +168,7 @@ class SupplyCharge(PlannerEntity, SensorEntity):
 
     @property
     def native_value(self) -> float:
-        s = self.planner.plan["supply"]
-        return round(s["amount"], 4) if s["on"] else 0.0
+        return tariff.supply_amount(self.planner.plan)
 
     @property
     def native_unit_of_measurement(self) -> str:

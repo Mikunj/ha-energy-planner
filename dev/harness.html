@@ -12,8 +12,20 @@ ha-card{display:block;background:var(--card-background-color);border-radius:12px
 const params=new URLSearchParams(location.search);
 if(params.get('dark')){document.body.classList.add('dark');document.documentElement.classList.add('dark');}
 window.__saved=[];
-const plan={name:"GloBird ZeroHero",imp:0.308,exp:0,split:false,days:{week:[{id:"free",label:"Free",start:660,end:840,imp:0,exp:0},{id:"peak",label:"Peak",start:960,end:1380,imp:0.407,exp:0.02}],weekend:null},bonus:{on:true,name:"ZeroHero credit",amount:1,start:1080,end:1260,limit:0.03},supply:{on:false,amount:0},bat:{connected:false,auto:true,reserve:20,windows:[]}};
-const hass={callWS:async m=>{if(m.type==='energy_planner/save'){window.__saved.push(JSON.parse(JSON.stringify(m.plan)));return{}}return{plan,currency:new URLSearchParams(location.search).get('cur')||'AUD'}}};
+/* ?at=18:30 and ?day=we pin the clock so every time of day can be looked at */
+if(params.get('at')){const [h,m]=params.get('at').split(':').map(Number);const base=new Date(params.get('day')==='we'?'2026-12-19T00:00:00':'2026-12-17T00:00:00');base.setHours(h,m,0,0);const Real=Date;const t0=Real.now();const off=base.getTime()-t0;
+  globalThis.Date=class extends Real{constructor(...a){if(a.length)super(...a);else super(Real.now()+off)}static now(){return Real.now()+off}};}
+const plan={version:2,name:"GloBird ZeroHero",
+ buy:{base:{id:"shoulder",label:"Shoulder",price:0.319},rates:[{id:"peak",label:"Peak",price:0.506,times:[{start:960,end:1380,days:"all"}]},{id:"offpeak",label:"Off-peak",price:0,times:[{start:660,end:840,days:"all"}]}]},
+ sell:{base:{id:"fit",label:"Feed-in",price:0},rates:[{id:"fit_eve",label:"Evening feed-in",price:0.02,times:[{start:960,end:1260,days:"all"}]}]},
+ extras:[{id:"sx",type:"export_bonus",label:"Super Export top-up",price:0.08,start:1080,end:1200,days:"all",cap_kwh:5,cap_sensor:"sensor.grid_export_energy"},
+  {id:"zh",type:"daily_credit",label:"ZeroHero credit",amount:1,start:1080,end:1200,days:"all",limit_kwh_h:0.03},
+  {id:"sup",type:"supply",label:"Daily supply charge",amount:1.485}],
+ bat:{connected:params.get('conn')==='1',auto:true,reserve:20,exportBonus:false,windows:[]}};
+if(params.get('blank')){plan.name="My plan";plan.buy={base:{id:"std",label:"Standard",price:0.30},rates:[]};plan.sell={base:{id:"fit",label:"Feed-in",price:0.05},rates:[]};plan.extras=[];}
+const states={"sensor.grid_export_energy":{entity_id:"sensor.grid_export_energy",attributes:{device_class:"energy",friendly_name:"Grid export energy"}},"sensor.house_load":{entity_id:"sensor.house_load",attributes:{device_class:"energy",friendly_name:"House consumption"}},"sensor.temp":{entity_id:"sensor.temp",attributes:{device_class:"temperature"}}};
+const caps=params.get('cap')?{sx:{counting:true,used:5,remaining:+params.get('cap')}}:{};
+const hass={states,callWS:async m=>{if(m.type==='energy_planner/save'){window.__saved.push(JSON.parse(JSON.stringify(m.plan)));return{}}return{plan,caps,time_zone:params.get('tz')||'Australia/Melbourne',currency:params.get('cur')||'AUD'}}};
 const card=document.createElement('energy-planner-card');card.setConfig({show_strip:true,show_battery:true});card.hass=hass;document.getElementById('c').appendChild(card);
 const p=document.getElementById('p');p.hass=hass;p.narrow=false;
 if(params.get('card')==='only')p.style.display='none';else document.getElementById('c').style.display='none';
