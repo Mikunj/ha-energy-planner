@@ -36,10 +36,12 @@ svg.i.sm { width:18px; height:18px; }
 .sr { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
 .num, .nowline .val, .row .val, .ticks, .seg .lb, .xchip, .nowtag span, .fact { font-variant-numeric:tabular-nums; }
 
-/* ---------- mockup chrome (not part of HA) ---------- */
-  padding:6px 10px; background:#1f262b; color:#cfd8dc; font-size:12px; border-bottom:1px solid #000; }
-.topbar { display:flex; align-items:center; gap:12px; height:56px; padding:0 16px; background:var(--primary-color); color:var(--text-primary-color); }
-.topbar h1 { font-size:20px; font-weight:400; margin:0; }
+/* ---------- panel header (matches HA's own panel toolbar) ---------- */
+.topbar { position:sticky; top:0; z-index:5; display:flex; align-items:center; gap:4px; height:var(--header-height,56px); padding:0 12px 0 4px;
+  background:var(--app-header-background-color,var(--primary-background-color)); color:var(--app-header-text-color,var(--primary-text-color));
+  border-bottom:var(--app-header-border-bottom,1px solid var(--divider-color)); box-sizing:border-box; }
+.topbar ha-menu-button { flex:none; --mdc-icon-button-size:48px; }
+.topbar h1 { font-size:20px; font-weight:400; line-height:1.2; margin:0 0 0 4px; letter-spacing:0; }
 
 /* ---------- panel ---------- */
 .wrap { max-width:1040px; margin:0 auto; padding:8px 8px 80px; }
