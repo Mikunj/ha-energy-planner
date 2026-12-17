@@ -7,7 +7,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import Entity
 
 from . import Planner
-from .const import DOMAIN, PANEL_TITLE, PANEL_URL, SIGNAL_UPDATE
+from .const import DOMAIN, PANEL_URL, SIGNAL_UPDATE
 
 
 class PlannerEntity(Entity):
@@ -22,7 +22,7 @@ class PlannerEntity(Entity):
         self._attr_translation_key = translation_key
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, entry_id)},
-            name=PANEL_TITLE,
+            name=planner.title,
             manufacturer="Energy Planner",
             model="Tariff and battery plan",
             # "Visit" button on the device page: opens the editor even when the sidebar entry is hidden

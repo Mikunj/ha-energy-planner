@@ -3,13 +3,15 @@
     "step": {
       "user": {
         "title": "Energy Planner",
-        "description": "Pick a starting point. You can change everything afterwards in the Energy Planner editor.",
+        "description": "Pick a starting point. Each system gets its own plans and sensors. You can change everything afterwards in the Energy Planner editor.",
         "data": {
           "template": "Starting plan",
-          "currency": "Currency"
+          "currency": "Currency",
+          "name": "Name"
         },
         "data_description": {
-          "currency": "Used for prices and the unit shown on the sensors. Pick the one on your bill."
+          "currency": "Used for prices and the unit shown on the sensors. Pick the one on your bill.",
+          "name": "For a house, site or inverter. Add the integration again for each extra system, each with its own plans."
         }
       }
     },

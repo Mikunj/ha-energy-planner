@@ -15,6 +15,7 @@ from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_change
 from homeassistant.helpers.storage import Store
@@ -28,6 +29,7 @@ from .const import (
     CONF_TEMPLATE,
     DOMAIN,
     JS_FILE,
+    CONF_SITE,
     PANEL_ICON,
     PANEL_TITLE,
     PANEL_URL,
@@ -46,8 +48,10 @@ _JS_URL = "js_url"  # key in hass.data[DOMAIN]
 class Planner:
     """Holds your plans (one is in use) and works out what is happening right now."""
 
-    def __init__(self, hass: HomeAssistant, store: Store, data: dict[str, Any], currency: str) -> None:
+    def __init__(self, hass: HomeAssistant, store: Store, data: dict[str, Any], currency: str, entry_id: str = "", title: str = PANEL_TITLE) -> None:
         self.hass = hass
+        self.entry_id = entry_id
+        self.title = title
         self._store = store
         # id -> {"plan": {...}, "start_on": "YYYY-MM-DD" | None}, in the order they were made
         self.items: dict[str, dict[str, Any]] = {i["id"]: {"plan": i["plan"], "start_on": i.get("start_on")} for i in data["plans"]}
@@ -211,6 +215,8 @@ class Planner:
         plan = self.items[pid]["plan"]
         bat = self.snap["battery"] if pid == self.active else tariff.battery_state(plan, now)
         return {
+            "entry_id": self.entry_id,
+            "sites": [{"id": p.entry_id, "title": p.title} for p in _planners(self.hass)],
             "plan": plan,
             "plan_id": pid,
             "active": self.active,
@@ -263,12 +269,14 @@ def entry_currency(hass: HomeAssistant, entry: ConfigEntry) -> str:
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    store = Store(hass, STORAGE_VERSION, PLANS_KEY)
+    # the first system keeps the original files; systems added later get their own
+    key = f"{PLANS_KEY}.{entry.entry_id}" if entry.data.get(CONF_SITE) else PLANS_KEY
+    store = Store(hass, STORAGE_VERSION, key)
     data = await store.async_load()
     if data is None:
         # first run with plans: carry over the single plan an earlier version saved, or start from the chosen template
         old = Store(hass, STORAGE_VERSION, STORAGE_KEY)
-        plan = await old.async_load()
+        plan = None if entry.data.get(CONF_SITE) else await old.async_load()
         if plan is None:
             plan = tariff.TEMPLATES.get(entry.data.get(CONF_TEMPLATE), tariff.blank_plan)()
         elif plan.get("version") != tariff.VERSION:
@@ -281,13 +289,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             data = {**data, "plans": clean}
             await store.async_save(data)
 
-    planner = Planner(hass, store, data, entry_currency(hass, entry))
+    planner = Planner(hass, store, data, entry_currency(hass, entry), entry.entry_id, entry.title)
     due = planner._due(dt_util.now().date())
     if due:  # a start day passed while Home Assistant was off
         await planner.async_activate(due)
     planner.start()
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = planner
-    await _async_register_panel(hass, entry.options.get(CONF_SIDEBAR, True))
+    # one editor page for every system; it follows the first system's sidebar setting
+    first = next((e for e in hass.config_entries.async_entries(DOMAIN) if e.entry_id in hass.data[DOMAIN]), entry)
+    await _async_register_panel(hass, first.options.get(CONF_SIDEBAR, True))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
@@ -296,23 +306,36 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if ok:
         hass.data[DOMAIN].pop(entry.entry_id).stop()
-        frontend.async_remove_panel(hass, PANEL_URL, warn_if_unknown=False)
+        if not any(isinstance(v, Planner) for v in hass.data[DOMAIN].values()):
+            frontend.async_remove_panel(hass, PANEL_URL, warn_if_unknown=False)
     return ok
 
 
-def _planner(hass: HomeAssistant) -> Planner | None:
-    items = hass.data.get(DOMAIN) or {}
-    return next((v for v in items.values() if isinstance(v, Planner)), None)
+def _planners(hass: HomeAssistant) -> list[Planner]:
+    return [v for v in (hass.data.get(DOMAIN) or {}).values() if isinstance(v, Planner)]
+
+
+def _planner(hass: HomeAssistant, msg: dict[str, Any] | None = None) -> Planner | None:
+    """The system a message is about: by entry id or device id, else the first one."""
+    items = _planners(hass)
+    msg = msg or {}
+    if msg.get("device_id"):
+        dev = dr.async_get(hass).async_get(msg["device_id"])
+        ids = set(dev.config_entries) if dev else set()
+        items = [p for p in items if p.entry_id in ids] or items
+    elif msg.get("entry_id"):
+        items = [p for p in items if p.entry_id == msg["entry_id"]] or items
+    return items[0] if items else None
 
 
 def _ready(hass: HomeAssistant, connection, msg) -> Planner | None:
-    planner = _planner(hass)
+    planner = _planner(hass, msg)
     if planner is None:
         connection.send_error(msg["id"], "not_ready", "Energy Planner is not set up")
     return planner
 
 
-@websocket_api.websocket_command({vol.Required("type"): "energy_planner/get", vol.Optional("plan_id"): str})
+@websocket_api.websocket_command({vol.Required("type"): "energy_planner/get", vol.Optional("plan_id"): str, vol.Optional("entry_id"): str, vol.Optional("device_id"): str})
 @callback
 def ws_get(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
     planner = _ready(hass, connection, msg)
@@ -335,7 +358,7 @@ async def _run(hass, connection, msg, op) -> None:
 
 
 @websocket_api.websocket_command(
-    {vol.Required("type"): "energy_planner/save", vol.Required("plan"): dict, vol.Optional("plan_id"): str}
+    {vol.Required("type"): "energy_planner/save", vol.Required("plan"): dict, vol.Optional("plan_id"): str, vol.Optional("entry_id"): str}
 )
 @websocket_api.require_admin
 @websocket_api.async_response
@@ -347,7 +370,7 @@ async def ws_save(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
 
 
 @websocket_api.websocket_command(
-    {vol.Required("type"): "energy_planner/plan_create", vol.Optional("template"): str, vol.Optional("copy_from"): str, vol.Optional("name"): str}
+    {vol.Required("type"): "energy_planner/plan_create", vol.Optional("template"): str, vol.Optional("copy_from"): str, vol.Optional("name"): str, vol.Optional("entry_id"): str}
 )
 @websocket_api.require_admin
 @websocket_api.async_response
@@ -355,7 +378,7 @@ async def ws_plan_create(hass: HomeAssistant, connection, msg: dict[str, Any]) -
     await _run(hass, connection, msg, lambda p: p.async_create(msg.get("template"), msg.get("copy_from"), msg.get("name")))
 
 
-@websocket_api.websocket_command({vol.Required("type"): "energy_planner/plan_delete", vol.Required("plan_id"): str})
+@websocket_api.websocket_command({vol.Required("type"): "energy_planner/plan_delete", vol.Required("plan_id"): str, vol.Optional("entry_id"): str})
 @websocket_api.require_admin
 @websocket_api.async_response
 async def ws_plan_delete(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
@@ -365,7 +388,7 @@ async def ws_plan_delete(hass: HomeAssistant, connection, msg: dict[str, Any]) -
     await _run(hass, connection, msg, op)
 
 
-@websocket_api.websocket_command({vol.Required("type"): "energy_planner/plan_activate", vol.Required("plan_id"): str})
+@websocket_api.websocket_command({vol.Required("type"): "energy_planner/plan_activate", vol.Required("plan_id"): str, vol.Optional("entry_id"): str})
 @websocket_api.require_admin
 @websocket_api.async_response
 async def ws_plan_activate(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
@@ -376,7 +399,7 @@ async def ws_plan_activate(hass: HomeAssistant, connection, msg: dict[str, Any])
 
 
 @websocket_api.websocket_command(
-    {vol.Required("type"): "energy_planner/plan_schedule", vol.Required("plan_id"): str, vol.Required("start_on"): vol.Any(str, None)}
+    {vol.Required("type"): "energy_planner/plan_schedule", vol.Required("plan_id"): str, vol.Required("start_on"): vol.Any(str, None), vol.Optional("entry_id"): str}
 )
 @websocket_api.require_admin
 @websocket_api.async_response

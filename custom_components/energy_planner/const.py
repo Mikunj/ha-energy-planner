@@ -13,6 +13,8 @@ JS_FILE = "energy-planner.js"
 CONF_TEMPLATE = "template"
 CONF_CURRENCY = "currency"
 CONF_SIDEBAR = "show_sidebar"
+CONF_NAME = "name"
+CONF_SITE = "site"  # set on systems added after the first: they get their own storage file
 
 # Shown first in the currency picker. Any other ISO 4217 code can be typed in.
 COMMON_CURRENCIES = [

@@ -12,7 +12,8 @@ A Home Assistant integration for your electricity plan: set your prices, extras 
 - **Your day** shows both lanes on one scrollable timeline with a Now marker; **Right now** shows only what applies at this moment.
 - Prices in c/kWh (`30.8`, `30.8c` and `$0.308` all work).
 - **Battery tab**: "Follow my prices" (charge when buying is cheapest, use the battery when dearest, optionally also export during your top-up window) or your own charge, use and export windows, with a blackout reserve and a charge style per window.
-- **Several plans**: tap the plan name to keep more than one (your current tariff, the one for the house you're moving to). Only one is in use; the sensors, Energy dashboard and card all follow it, so nothing else needs re-pointing. Pick a day to switch over automatically, or switch now. The `select.energy_planner_active_plan` entity switches plans from a dashboard or an automation.
+- **Several systems**: add the integration again for each house, site or inverter (Settings > Devices & services > Add integration > Energy Planner). Each system has its own plans, sensors and Energy dashboard prices, all running at the same time. Switch between them with the chips at the top of the editor; the dashboard card has a System picker.
+- **Several plans per system**: tap the plan name to keep more than one (your current tariff, the one for the house you're moving to). Only one is in use; the sensors, Energy dashboard and card all follow it, so nothing else needs re-pointing. Pick a day to switch over automatically, or switch now. The `select.energy_planner_active_plan` entity switches plans from a dashboard or an automation.
 - Plans saved by older versions are converted automatically (a copy of the old plan is kept in `.storage`).
 
 **A dashboard card** (`custom:energy-planner-card`): Right now, your day, and what the battery should be doing. Options: `show_strip`, `show_battery`.

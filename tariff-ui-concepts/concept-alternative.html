@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tariff UI - Concept B: Plain-language sentences</title>
+<style>
+:root, [data-theme="light"] {
+  --primary-color:#03a9f4; --accent-color:#ff9800;
+  --primary-text-color:#212121; --secondary-text-color:#727272; --disabled-text-color:#bdbdbd;
+  --primary-background-color:#fafafa; --secondary-background-color:#e5e5e5;
+  --card-background-color:#ffffff; --divider-color:rgba(0,0,0,.12);
+  --ha-card-border-radius:12px; --ha-card-border-width:1px; --ha-card-border-color:#e0e0e0;
+  --success-color:#43a047; --warning-color:#ffa600; --error-color:#db4437; --info-color:#039be5; --purple-color:#926bc7;
+  --text-primary-color:#ffffff; --mdc-dialog-scrim-color:rgba(0,0,0,.32);
+}
+[data-theme="dark"] {
+  --primary-text-color:#e1e1e1; --secondary-text-color:#9b9b9b; --disabled-text-color:#6f6f6f;
+  --primary-background-color:#111111; --secondary-background-color:#282828;
+  --card-background-color:#1c1c1c; --divider-color:rgba(225,225,225,.12);
+  --ha-card-border-color:rgba(225,225,225,.12);
+  --success-color:#4caf50; --error-color:#ef5350; --info-color:#29b6f6; --purple-color:#a985d6;
+  --mdc-dialog-scrim-color:rgba(0,0,0,.6);
+}
+:root {
+  --t-free: var(--success-color);
+  --t-cheap: color-mix(in srgb, var(--success-color) 55%, var(--info-color));
+  --t-std: color-mix(in srgb, var(--secondary-text-color) 45%, var(--card-background-color));
+  --t-peak: var(--warning-color);
+  --b-charge: var(--info-color); --b-use: var(--purple-color);
+}
+* { box-sizing:border-box; }
+html,body { margin:0; }
+body { font-family: Roboto, "Noto Sans", -apple-system, "Segoe UI", sans-serif; background:var(--primary-background-color); color:var(--primary-text-color); font-size:14px; -webkit-font-smoothing:antialiased; }
+button { font:inherit; color:inherit; }
+svg.i { width:22px; height:22px; fill:currentColor; flex:none; }
+
+.mockbar { position:sticky; top:0; z-index:5; display:flex; flex-wrap:wrap; gap:8px 16px; align-items:center; padding:10px 16px; background:#263238; color:#eceff1; font-size:13px; }
+.mockbar b { font-weight:500; margin-right:auto; }
+.mockbar label { display:flex; align-items:center; gap:8px; }
+.mockbar input[type=range] { width:140px; }
+.mockbar button { background:#37474f; border:0; color:#eceff1; border-radius:6px; padding:6px 10px; cursor:pointer; min-height:32px; }
+.where { font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--secondary-text-color); margin:0 4px 8px; }
+.wrap { max-width:560px; margin:0 auto; padding:20px 12px 80px; display:grid; gap:20px; }
+
+.ha-card { background:var(--card-background-color); border-radius:var(--ha-card-border-radius); border:var(--ha-card-border-width) solid var(--ha-card-border-color); overflow:hidden; }
+.card-h { padding:16px 16px 0; font-size:20px; }
+.card-h small { display:block; font-size:13px; color:var(--secondary-text-color); margin-top:2px; }
+.sec { padding:12px 16px 16px; }
+.sec + .sec { border-top:1px solid var(--divider-color); }
+.sec h3 { margin:4px 0 8px; font-size:13px; font-weight:500; color:var(--secondary-text-color); text-transform:uppercase; letter-spacing:.05em; display:flex; align-items:center; gap:8px; }
+.sec h3 .pill { text-transform:none; letter-spacing:0; }
+
+/* now line */
+.now { display:flex; align-items:center; gap:14px; padding:14px 16px; background:color-mix(in srgb, var(--c) 12%, transparent); margin:12px 16px 4px; border-radius:12px; }
+.now .big { font-size:24px; }
+.now small { display:block; color:var(--secondary-text-color); }
+.now .ic { color:var(--c); display:flex; }
+
+/* strip */
+.strip { position:relative; height:12px; border-radius:6px; overflow:hidden; display:flex; background:var(--secondary-background-color); margin:4px 0 2px; }
+.strip i { height:100%; background:var(--c); }
+.strip i + i { box-shadow: inset 1px 0 0 var(--card-background-color); }
+.strip .nw { position:absolute; top:0; bottom:0; width:2px; background:var(--primary-text-color); }
+.ticks { display:flex; justify-content:space-between; font-size:11px; color:var(--secondary-text-color); margin-bottom:8px; }
+
+/* sentences */
+.sent { position:relative; font-size:17px; line-height:2.3; padding:6px 44px 6px 14px; border-radius:12px; margin-top:6px; background:color-mix(in srgb, var(--c, var(--secondary-text-color)) 7%, transparent); border-left:4px solid var(--c, transparent); }
+.sent.off { opacity:.5; }
+.chip { display:inline-flex; align-items:center; min-height:36px; padding:0 10px; margin:0 2px; border-radius:8px; border:0; cursor:pointer; font-size:17px; font-weight:500;
+  background:var(--card-background-color); color:var(--primary-color); box-shadow:inset 0 0 0 1px var(--divider-color); vertical-align:baseline; line-height:1; }
+.chip:hover { box-shadow:inset 0 0 0 2px var(--primary-color); }
+.chip.name { color:var(--primary-text-color); font-weight:400; font-style:italic; }
+.x { position:absolute; right:2px; top:4px; width:44px; height:44px; border:0; background:none; cursor:pointer; color:var(--secondary-text-color); border-radius:50%; font-size:20px; }
+.x:hover { background:var(--secondary-background-color); }
+.addline { display:flex; flex-wrap:wrap; gap:4px 8px; margin-top:8px; }
+.link { border:0; background:none; color:var(--primary-color); cursor:pointer; padding:0 6px; min-height:44px; font-weight:500; }
+.note { color:var(--secondary-text-color); font-size:13px; margin:6px 2px 0; }
+.pill { font-size:11px; font-weight:500; padding:3px 8px; border-radius:999px; background:color-mix(in srgb, var(--info-color) 14%, transparent); color:var(--info-color); }
+
+/* popover sheet */
+.scrim { position:fixed; inset:0; background:var(--mdc-dialog-scrim-color); display:none; z-index:20; align-items:center; justify-content:center; }
+.scrim.open { display:flex; }
+.sheet { background:var(--card-background-color); width:min(380px, calc(100vw - 32px)); border-radius:24px; padding:20px; box-shadow:0 10px 40px rgba(0,0,0,.35); display:grid; gap:14px; }
+@media (max-width:600px){ .scrim { align-items:flex-end; } .sheet { width:100vw; border-radius:24px 24px 0 0; } }
+.sheet h2 { margin:0; font-size:18px; font-weight:400; }
+.tstep, .minput { display:flex; align-items:center; border:1px solid var(--divider-color); border-radius:12px; overflow:hidden; height:56px; }
+.tstep button { width:52px; height:100%; border:0; background:none; cursor:pointer; font-size:24px; color:var(--primary-color); }
+.tstep input { flex:1; min-width:0; border:0; background:none; color:var(--primary-text-color); font:inherit; font-size:20px; text-align:center; height:100%; }
+[data-theme="dark"] .tstep input { color-scheme:dark; }
+.tstep input::-webkit-calendar-picker-indicator { display:none; }
+.minput { padding:0 14px; }
+.minput:focus-within { border-color:var(--primary-color); }
+.minput input { flex:1; min-width:0; border:0; background:none; color:var(--primary-text-color); font:inherit; font-size:20px; height:100%; outline:none; }
+.minput span { color:var(--secondary-text-color); }
+.echo { font-size:12px; color:var(--secondary-text-color); min-height:16px; margin-top:-8px; }
+.quick { display:flex; flex-wrap:wrap; gap:8px; }
+.quick button { min-height:40px; padding:0 14px; border-radius:20px; border:1px solid var(--divider-color); background:none; cursor:pointer; }
+.slider { display:flex; align-items:center; gap:12px; } .slider input { flex:1; height:44px; accent-color:var(--primary-color); } .slider output { font-size:22px; width:60px; text-align:right; }
+.acts { display:flex; justify-content:flex-end; gap:8px; }
+.btn { min-height:44px; padding:0 18px; border-radius:22px; border:0; cursor:pointer; font-weight:500; background:none; color:var(--primary-color); }
+.btn.fill { background:var(--primary-color); color:var(--text-primary-color); }
+.toast { position:fixed; left:50%; bottom:24px; transform:translateX(-50%) translateY(120px); background:#323232; color:#fff; padding:12px 16px; border-radius:6px; transition:.2s; z-index:30; max-width:calc(100vw - 32px); }
+.toast.show { transform:translateX(-50%); }
+</style>
+</head>
+<body data-theme="light">
+<div class="mockbar">
+  <b>Concept B: "Plain-language sentences" (alternative)</b>
+  <label>Pretend time <input type="range" id="nowSlider" min="0" max="1439" step="10"> <span id="nowLbl"></span></label>
+  <button id="themeBtn">Dark theme</button>
+</div>
+
+<div class="wrap">
+  <div>
+    <div class="where">Tariff editor - tap any boxed word to change it</div>
+    <div class="ha-card" id="ed"></div>
+  </div>
+</div>
+<div class="scrim" id="scrim"><div class="sheet" id="sheet"></div></div>
+<div class="toast" id="toast"></div>
+
+<script>
+const P = { flash:"M7,2V13H10V22L17,10H13L17,2H7Z", home:"M10,20V14H14V20H19V12H22L12,3L2,12H5V20H10Z", star:"M12,17.27L18.18,21L16.54,13.97L22,9.24L14.81,8.62L12,2L9.19,8.62L2,9.24L7.45,13.97L5.82,21L12,17.27Z", pause:"M14,19H18V5H14M6,19H10V5H6V19Z" };
+const ic = n => `<svg class="i" viewBox="0 0 24 24"><path d="${P[n]}"/></svg>`;
+let seq=10; const nid=()=>'x'+(++seq);
+const S = {
+  now:18*60+30,
+  plan:{ name:'GloBird ZeroHero', imp:0.308, exp:0 },
+  periods:[ {id:'p1',label:'Free',start:660,end:840,imp:0,exp:0}, {id:'p2',label:'Peak',start:960,end:1380,imp:0.407,exp:0.02} ],
+  bonus:{ on:true, amount:1, start:1080, end:1260 },
+  bat:[ {id:'b1',kind:'charge',start:660,end:840,pct:100,on:true}, {id:'b2',kind:'use',start:960,end:1380,pct:20,on:true} ],
+};
+const pad=n=>String(n).padStart(2,'0');
+function fmtT(m){ if(m===0||m===1440) return 'midnight'; const h=Math.floor(m/60)%24, mm=m%60; return (h%12||12)+(mm?':'+pad(mm):'')+(h<12?'am':'pm'); }
+const toHHMM=m=>pad(Math.floor(m/60)%24)+':'+pad(m%60), fromHHMM=v=>{const[h,m]=v.split(':').map(Number);return h*60+m;};
+const fp=v=>{ const n=Math.round(v*1000)/10; return v<=0.0005?'nothing':(n%1===0?n.toFixed(0):n.toFixed(1))+'c'; };
+function parsePrice(str){ const s=String(str).trim().toLowerCase().replace(/\s/g,''); if(!s) return null; const n=parseFloat(s.replace(/[^0-9.]/g,'')); if(isNaN(n)) return null; if(s.includes('$')) return n; if(s.endsWith('c')) return n/100; return (n<1&&s.startsWith('0.'))?n:n/100; }
+function cat(imp){ const d=S.plan.imp; return imp<=0.0005?'free': imp<d-0.001?'cheap': imp>d+0.001?'peak':'std'; }
+const cv={free:'var(--t-free)',cheap:'var(--t-cheap)',std:'var(--t-std)',peak:'var(--t-peak)'};
+function eachMin(s,e,f){ if(e>s){for(let m=s;m<e;m++)f(m);} else {for(let m=s;m<1440;m++)f(m); for(let m=0;m<e;m++)f(m);} }
+function segs(list){ const a=new Array(1440).fill(null), by={}; list.forEach(p=>{by[p.id]=p; eachMin(p.start,p.end,m=>a[m]=p.id);}); const out=[]; let s=0; for(let i=1;i<=1440;i++){ if(i===1440||a[i]!==a[s]){ out.push({start:s,end:i,p:by[a[s]]||null}); s=i; } } return out; }
+const inWin=(m,s,e)=> e>s?(m>=s&&m<e):(m>=s||m<e);
+
+function chip(path, text, cls=''){ return `<button class="chip ${cls}" data-edit="${path}">${text}</button>`; }
+
+function render(){
+  const ss=segs(S.periods), cur=ss.find(s=>S.now>=s.start&&S.now<s.end), cp=cur.p||{label:'Standard',imp:S.plan.imp};
+  const bw=S.bat.find(w=>w.on&&inWin(S.now,w.start,w.end));
+  let h = `<div class="card-h">${S.plan.name}<small>Your electricity plan, in plain words</small></div>
+  <div class="now" style="--c:${cv[cat(cp.imp)]}"><span class="ic">${ic('flash')}</span><div><div class="big">Right now: ${cp.imp<=0.0005?'free':fp(cp.imp)+'/kWh'}</div><small>${cp.label} until ${fmtT(cur.end)} · Battery ${bw?(bw.kind==='charge'?'charging':'powering the house'):'holding'}</small></div></div>
+  <div class="sec"><h3>Prices</h3>
+    <div class="strip">${ss.map(s=>`<i style="--c:${cv[cat(s.p?s.p.imp:S.plan.imp)]};flex:0 0 ${(s.end-s.start)/14.4}%"></i>`).join('')}<span class="nw" style="left:${S.now/14.4}%"></span></div>
+    <div class="ticks"><span>12am</span><span>6am</span><span>12pm</span><span>6pm</span><span>12am</span></div>
+    <div class="sent" style="--c:${cv.std}">Normally, power costs ${chip('plan.imp',fp(S.plan.imp))} and exports earn ${chip('plan.exp',fp(S.plan.exp))}.</div>`;
+  [...S.periods].sort((a,b)=>a.start-b.start).forEach(p=>{
+    h += `<div class="sent" style="--c:${cv[cat(p.imp)]}">From ${chip(`p.${p.id}.start`,fmtT(p.start))} to ${chip(`p.${p.id}.end`,fmtT(p.end))} it costs ${chip(`p.${p.id}.imp`,fp(p.imp))}${p.exp>0||true?` and exports earn ${chip(`p.${p.id}.exp`,fp(p.exp))}`:''}. ${chip(`p.${p.id}.label`,'('+p.label+')','name')}<button class="x" data-del="p.${p.id}" aria-label="Remove">&times;</button></div>`;
+  });
+  h += `<div class="addline"><button class="link" data-add="price">+ Another time of day</button>${S.bonus.on?'':`<button class="link" data-add="bonus">+ Daily credit</button>`}</div>`;
+  if (S.bonus.on) h += `<div class="sent" style="--c:var(--accent-color)">I earn ${chip('bonus.amount','$'+S.bonus.amount.toFixed(2))} a day if I use almost no grid power from ${chip('bonus.start',fmtT(S.bonus.start))} to ${chip('bonus.end',fmtT(S.bonus.end))}.<button class="x" data-del="bonus" aria-label="Remove">&times;</button></div>`;
+  h += `</div><div class="sec"><h3>Battery <span class="pill">Not connected yet</span></h3>`;
+  S.bat.forEach(w=>{
+    h += `<div class="sent ${w.on?'':'off'}" style="--c:${w.kind==='charge'?'var(--b-charge)':'var(--b-use)'}">${w.kind==='charge'
+      ? `Charge the battery from ${chip(`b.${w.id}.start`,fmtT(w.start))} to ${chip(`b.${w.id}.end`,fmtT(w.end))}, up to ${chip(`b.${w.id}.pct`,w.pct+'%')}.`
+      : `Run the house from the battery from ${chip(`b.${w.id}.start`,fmtT(w.start))} to ${chip(`b.${w.id}.end`,fmtT(w.end))}, keeping ${chip(`b.${w.id}.pct`,w.pct+'%')}.`}<button class="x" data-del="b.${w.id}" aria-label="Remove">&times;</button></div>`;
+  });
+  h += `<div class="addline"><button class="link" data-add="charge">+ Charge time</button><button class="link" data-add="use">+ Use-battery time</button><button class="link" data-add="suggest">Match my prices</button></div>
+    <p class="note">Other times, the battery just runs as normal.</p></div>`;
+  document.getElementById('ed').innerHTML = h;
+  document.getElementById('nowLbl').textContent = fmtT(S.now);
+}
+
+/* one-field popover */
+const scrim=document.getElementById('scrim'), sheet=document.getElementById('sheet');
+const close=()=>scrim.classList.remove('open');
+scrim.onclick=e=>{ if(e.target===scrim) close(); };
+function get(path){ const [k,id,f]=path.split('.'); if(k==='plan') return [S.plan,id]; if(k==='bonus') return [S.bonus,id]; return [(k==='p'?S.periods:S.bat).find(x=>x.id===id), f]; }
+function edit(path){
+  const [obj,f]=get(path); let v=obj[f], body='', title='';
+  if (f==='start'||f==='end'){
+    title = f==='start'?'Starts at':'Ends at';
+    body = `<div class="tstep"><button data-d="-30">&minus;</button><input type="time" step="900" value="${toHHMM(v)}"><button data-d="30">+</button></div>
+      <div class="quick">${[0,360,420,660,840,960,1080,1260,1380].map(m=>`<button data-q="${m}">${fmtT(m)}</button>`).join('')}</div>`;
+  } else if (f==='imp'||f==='exp'){
+    title = f==='imp'?'Price you pay':'You earn for exports';
+    body = `<div class="minput"><input inputmode="decimal" value="${Math.round(v*1000)/10}"><span>c/kWh</span></div><div class="echo"></div><div class="quick"><button data-p="0">Free</button><button data-p="0.308">Standard</button></div>`;
+  } else if (f==='pct'){
+    title = obj.kind==='charge'?'Charge up to':'Always keep at least';
+    body = `<div class="slider"><input type="range" min="10" max="100" step="5" value="${v}"><output>${v}%</output></div>`;
+  } else if (f==='amount'){
+    title='Credit per day'; body=`<div class="minput"><span>$&nbsp;</span><input inputmode="decimal" value="${v.toFixed(2)}"></div>`;
+  } else { title='Name'; body=`<div class="minput"><input value="${v}"></div>`; }
+  sheet.innerHTML = `<h2>${title}</h2>${body}<div class="acts"><button class="btn" data-a="cancel">Cancel</button><button class="btn fill" data-a="ok">Done</button></div>`;
+  let draft=v; const inp=sheet.querySelector('input');
+  if (f==='start'||f==='end'){
+    const set=m=>{ m=((m%1440)+1440)%1440; if(f==='end'&&m===0) m=1440; draft=m; inp.value=toHHMM(m); };
+    sheet.querySelectorAll('[data-d]').forEach(b=>b.onclick=()=>set(draft+Number(b.dataset.d)));
+    sheet.querySelectorAll('[data-q]').forEach(b=>b.onclick=()=>set(Number(b.dataset.q)));
+    inp.onchange=()=>inp.value&&set(fromHHMM(inp.value));
+  } else if (f==='imp'||f==='exp'){
+    const echo=sheet.querySelector('.echo'); const u=()=>{ const p=parsePrice(inp.value); if(p!=null){draft=p; echo.textContent=`= $${p.toFixed(3)} per kWh`;} else echo.textContent='Type something like 30.8 or $0.308'; };
+    inp.oninput=u; u(); sheet.querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{ inp.value=Math.round(Number(b.dataset.p)*1000)/10; u(); });
+  } else if (f==='pct'){ const o=sheet.querySelector('output'); inp.oninput=()=>{ draft=Number(inp.value); o.textContent=draft+'%'; }; }
+  else if (f==='amount'){ inp.oninput=()=>draft=parseFloat(inp.value)||0; }
+  else { inp.oninput=()=>draft=inp.value.replace(/[()]/g,''); }
+  sheet.querySelector('[data-a=cancel]').onclick=close;
+  sheet.querySelector('[data-a=ok]').onclick=()=>{ obj[f]=draft; close(); render(); };
+  scrim.classList.add('open');
+}
+document.addEventListener('click',e=>{
+  const c=e.target.closest('[data-edit]'), d=e.target.closest('[data-del]'), a=e.target.closest('[data-add]');
+  if (c) return edit(c.dataset.edit);
+  if (d){ const [k,id]=d.dataset.del.split('.'); if(k==='bonus') S.bonus.on=false; else if(k==='p') S.periods=S.periods.filter(x=>x.id!==id); else S.bat=S.bat.filter(x=>x.id!==id); toast('Removed'); render(); }
+  if (a){ const t=a.dataset.add;
+    if (t==='price') S.periods.push({id:nid(),label:'New',start:420,end:540,imp:S.plan.imp,exp:0});
+    if (t==='bonus') S.bonus.on=true;
+    if (t==='charge'||t==='use') S.bat.push({id:nid(),kind:t,start:t==='charge'?1320:960,end:t==='charge'?360:1380,pct:t==='charge'?100:20,on:true});
+    if (t==='suggest'){ const ps=segs(S.periods).map(s=>({...s,imp:s.p?s.p.imp:S.plan.imp})); const lo=[...ps].sort((x,y)=>x.imp-y.imp)[0], hi=[...ps].sort((x,y)=>y.imp-x.imp)[0];
+      S.bat=[{id:nid(),kind:'charge',start:lo.start,end:lo.end,pct:100,on:true},{id:nid(),kind:'use',start:hi.start,end:hi.end,pct:20,on:true}]; toast('Battery now charges when cheapest, runs the house when dearest'); }
+    render(); }
+});
+let tt; function toast(m){ const t=document.getElementById('toast'); t.textContent=m; t.classList.add('show'); clearTimeout(tt); tt=setTimeout(()=>t.classList.remove('show'),2400); }
+const sl=document.getElementById('nowSlider'); sl.value=S.now; sl.oninput=()=>{ S.now=Number(sl.value); render(); };
+document.getElementById('themeBtn').onclick=e=>{ const dk=document.body.dataset.theme==='dark'; document.body.dataset.theme=dk?'light':'dark'; e.target.textContent=dk?'Dark theme':'Light theme'; };
+render();
+</script>
+</body>
+</html>

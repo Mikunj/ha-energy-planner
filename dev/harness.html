@@ -26,13 +26,15 @@ if(params.get('blank')){plan.name="My plan";plan.buy={base:{id:"std",label:"Stan
 const states={"sensor.grid_export_energy":{entity_id:"sensor.grid_export_energy",attributes:{device_class:"energy",friendly_name:"Grid export energy"}},"sensor.house_load":{entity_id:"sensor.house_load",attributes:{device_class:"energy",friendly_name:"House consumption"}},"sensor.temp":{entity_id:"sensor.temp",attributes:{device_class:"temperature"}}};
 const caps=params.get('cap')?{sx:{counting:true,used:5,remaining:+params.get('cap')}}:{};
 const store={active:"main",items:[{id:"main",plan,start_on:null}]};window.__store=store;
-const view=id=>{const it=store.items.find(x=>x.id===id)||store.items.find(x=>x.id===store.active);return{plan:it.plan,plan_id:it.id,active:store.active,plans:store.items.map(x=>({id:x.id,name:x.plan.name,start_on:x.start_on,active:x.id===store.active})),caps:it.id===store.active?caps:{},time_zone:params.get('tz')||'Australia/Melbourne',currency:params.get('cur')||'AUD'}};
+const SITES=params.get('sites')?[{id:'e1',title:'Home'},{id:'e2',title:'Rental'}]:[{id:'e1',title:'Home'}];
+const view=id=>{const it=store.items.find(x=>x.id===id)||store.items.find(x=>x.id===store.active);return{entry_id:'e1',sites:SITES,plan:it.plan,plan_id:it.id,active:store.active,plans:store.items.map(x=>({id:x.id,name:x.plan.name,start_on:x.start_on,active:x.id===store.active})),caps:it.id===store.active?caps:{},time_zone:params.get('tz')||'Australia/Melbourne',currency:params.get('cur')||'AUD'}};
 const hass={states,callWS:async m=>{const t=m.type.split('/')[1];const cl=o=>JSON.parse(JSON.stringify(o));
 if(t==='save'){window.__saved.push(cl(m.plan));const it=store.items.find(x=>x.id===(m.plan_id||store.active));it.plan=cl(m.plan);return view(it.id)}
 if(t==='plan_create'){const src=m.copy_from&&store.items.find(x=>x.id===m.copy_from);const np=src?cl(src.plan):cl(plan);np.name=m.name||(src?src.plan.name+" copy":m.template?"GloBird ZeroHero (2)":"New plan");const id="p"+store.items.length;store.items.push({id,plan:np,start_on:null});return view(id)}
 if(t==='plan_activate'){store.active=m.plan_id;store.items.find(x=>x.id===m.plan_id).start_on=null;return view(m.plan_id)}
 if(t==='plan_schedule'){store.items.find(x=>x.id===m.plan_id).start_on=m.start_on;return view(m.plan_id)}
 if(t==='plan_delete'){store.items=store.items.filter(x=>x.id!==m.plan_id);return view(store.active)}
+if(m.entry_id==='e2'){const v=view(m.plan_id);v.entry_id='e2';v.plan=cl(v.plan);v.plan.name='Rental plan';v.plans=[{id:'main',name:'Rental plan',start_on:null,active:true}];v.active='main';v.plan_id='main';v.sites=SITES;return v}
 return view(m.plan_id)}};
 const card=document.createElement('energy-planner-card');card.setConfig({show_strip:true,show_battery:true});card.hass=hass;document.getElementById('c').appendChild(card);
 const p=document.getElementById('p');p.hass=hass;p.narrow=false;

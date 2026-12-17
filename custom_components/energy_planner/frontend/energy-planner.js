@@ -471,6 +471,10 @@ input.rng:focus-visible::-moz-range-thumb { box-shadow:0 0 0 3px var(--card-back
 .plrow .pn { font-weight:500; min-width:0; overflow:hidden; text-overflow:ellipsis; }
 .plrow .ps { font-size:12.5px; color:var(--secondary-text-color); white-space:nowrap; }
 .plrow .ps.on { color:var(--success-color); font-weight:500; }
+.sites { display:flex; gap:6px; padding:12px 16px 0; overflow-x:auto; scrollbar-width:none; }
+.sites::-webkit-scrollbar { display:none; }
+.sites button { font:inherit; font-size:13px; font-weight:500; padding:6px 14px; border-radius:999px; border:1px solid var(--pp-hair-strong); background:none; color:var(--secondary-text-color); cursor:pointer; white-space:nowrap; }
+.sites button[aria-selected=true] { color:var(--primary-text-color); background:var(--pp-surface-2); border-color:transparent; }
 `;
 
 function openPanel() {
@@ -501,7 +505,7 @@ class EnergyPlannerPanel extends HTMLElement {
   _menu() { const m = this.shadowRoot.querySelector("ha-menu-button"); if (m) { m.hass = this._hass; m.narrow = this._narrow; } }
   async _load() {
     let r;
-    try { r = await this._hass.callWS({ type: "energy_planner/get" }); }
+    try { r = await this._hass.callWS({ type: "energy_planner/get", entry_id: this._entry }); this._entry = r.entry_id; }
     catch (e) { this.shadowRoot.innerHTML = `<style>${CSS}</style><div class="topbar"><ha-menu-button></ha-menu-button><h1>Energy Planner</h1></div><div class="err">Energy Planner isn't set up. Add the integration in Settings → Devices &amp; services.</div>`; this._menu(); return; }
     this.shadowRoot.innerHTML = `<style>${CSS}</style>
       <div class="topbar"><ha-menu-button></ha-menu-button><h1>Energy Planner</h1></div>
@@ -512,8 +516,10 @@ class EnergyPlannerPanel extends HTMLElement {
     this.setAttribute("data-theme", themeFor(this));
     this._ed = mountEditor(this.shadowRoot, {
       hass: () => this._hass,
-      save: (plan, plan_id) => this._hass.callWS({ type: "energy_planner/save", plan, plan_id }),
-      op: (type, data) => this._hass.callWS({ type: "energy_planner/" + type, ...data }),
+      save: (plan, plan_id) => this._hass.callWS({ type: "energy_planner/save", plan, plan_id, entry_id: this._entry }),
+      op: (type, data) => this._hass.callWS({ type: "energy_planner/" + type, entry_id: this._entry, ...data }),
+      site: async (id) => { this._entry = id; return this._hass.callWS({ type: "energy_planner/get", entry_id: id }); },
+      addSite: () => { history.pushState(null, "", "/config/integrations/dashboard/add?domain=energy_planner"); window.dispatchEvent(new CustomEvent("location-changed")); },
       open: () => {},
     }, false);
     this._ed.setData(r, false);
@@ -522,7 +528,7 @@ class EnergyPlannerPanel extends HTMLElement {
     if (!this._ed || !this._hass) return;
     this.setAttribute("data-theme", themeFor(this));
     this._ed.tick();
-    try { const r = await this._hass.callWS({ type: "energy_planner/get", plan_id: this._ed.cur() }); this._ed.setCaps(r.caps, r); } catch (e) { /* offline: try again next time */ }
+    try { const r = await this._hass.callWS({ type: "energy_planner/get", plan_id: this._ed.cur(), entry_id: this._entry }); this._ed.setCaps(r.caps, r); } catch (e) { /* offline: try again next time */ }
   }
 }
 
@@ -532,11 +538,11 @@ class EnergyPlannerCard extends HTMLElement {
   static getStubConfig() { return { show_strip: true, show_battery: true }; }
   static getConfigForm() {
     return {
-      schema: [{ name: "show_strip", selector: { boolean: {} } }, { name: "show_battery", selector: { boolean: {} } }],
-      computeLabel: (s) => ({ show_strip: "Show today's price strip", show_battery: "Show battery line" }[s.name]),
+      schema: [{ name: "device", selector: { device: { integration: "energy_planner" } } }, { name: "show_strip", selector: { boolean: {} } }, { name: "show_battery", selector: { boolean: {} } }],
+      computeLabel: (s) => ({ device: "System (leave empty for the first one)", show_strip: "Show today's price strip", show_battery: "Show battery line" }[s.name]),
     };
   }
-  setConfig(config) { this._config = { show_strip: true, show_battery: true, ...config }; if (this._ed) this._ed.card(this._config); }
+  setConfig(config) { this._config = { show_strip: true, show_battery: true, ...config }; if (this._hass) this._load(); else if (this._ed) this._ed.card(this._config); }
   getCardSize() { return 5; }
   set hass(h) { const first = !this._hass; this._hass = h; if (first) this._load(); }
   connectedCallback() { const next = () => { this._t = setTimeout(() => { if (this._ed) this._ed.tick(); this._load(); next(); }, 60000 - (Date.now() % 60000) + 250); }; clearTimeout(this._t); next(); }
@@ -544,7 +550,7 @@ class EnergyPlannerCard extends HTMLElement {
   async _load() {
     if (!this._hass) return;
     let r;
-    try { r = await this._hass.callWS({ type: "energy_planner/get" }); }
+    try { r = await this._hass.callWS({ type: "energy_planner/get", device_id: (this._config || {}).device }); }
     catch (e) { if (!this._ed) this.shadowRoot.innerHTML = `<style>${CSS}</style><ha-card><div class="err">Energy Planner isn't set up yet.</div></ha-card>`; return; }
     if (!this._ed) {
       this.shadowRoot.innerHTML = `<style>${CSS}</style><ha-card><div id="app" class="cardmode"></div></ha-card>`;
@@ -671,7 +677,7 @@ const xActive = (x, m, dt) => x.start != null && dayOk(x.days, dt) && inWin(m, x
 /* ================================================================ state */
 let plan = blankPlan(), tab = "prices", view = "wd", nowMin = 0, today = "wd", D = null, opener = null;
 let caps = {}, tz = null, savedJson = "", saveT = null, loaded = false;
-let plans = [], curId = null, activeId = null;
+let plans = [], curId = null, activeId = null, sites = [], curEntry = null;
 const dayLbl = (s) => new Date(s + "T00:00:00").toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 const app = root.getElementById("app"), scrim = root.getElementById("scrim"), sheet = root.getElementById("sheet");
 const LANES = {
@@ -682,7 +688,7 @@ const LANES = {
 function _render() {
   const t = tab;
   const me = plans.find((x) => x.id === curId), idle = curId && activeId && curId !== activeId;
-  let h = `<div class="panel-top"><button class="name pick" data-open="plans" aria-haspopup="dialog" aria-label="Your plans: ${esc(plan.name)}"><span class="nm">${esc(plan.name)}<span class="chev" aria-hidden="true">▾</span></span><small>${planSummary()}</small></button>
+  let h = (sites.length > 1 ? `<div class="sites" role="tablist" aria-label="Systems">${sites.map((x) => `<button role="tab" aria-selected="${x.id === curEntry}" data-site="${x.id}">${esc(x.title)}</button>`).join("")}</div>` : "") + `<div class="panel-top"><button class="name pick" data-open="plans" aria-haspopup="dialog" aria-label="Your plans: ${esc(plan.name)}"><span class="nm">${esc(plan.name)}<span class="chev" aria-hidden="true">▾</span></span><small>${planSummary()}</small></button>
     <button class="icon-btn" data-open="name" aria-label="Rename plan">${ic("pencil")}</button></div>
     ${idle ? `<div class="notinuse"><span>${me && me.start_on ? `Not in use yet. Switches on ${dayLbl(me.start_on)}.` : "Not in use. Your prices and battery follow another plan."}</span><button class="btn fill" data-act="useplan">Use this plan now</button></div>` : (() => { const nx = plans.filter((x) => x.start_on).sort((a, b) => a.start_on.localeCompare(b.start_on))[0]; return nx ? `<div class="notinuse ok"><span>In use now. Switches to “${esc(nx.name)}” on ${dayLbl(nx.start_on)}.</span></div>` : ""; })()}
     <div class="tabs" role="tablist"><button role="tab" aria-selected="${t === "prices"}" data-act="tab-prices">Prices</button><button role="tab" aria-selected="${t === "battery"}" data-act="tab-battery">Battery</button></div>
@@ -1163,6 +1169,9 @@ function openExtra(id, type) {
 async function flush() {
   if (!saveT) return; clearTimeout(saveT); saveT = null;
   const body = clone(plan), j = JSON.stringify(body); await api.save(body, curId); savedJson = j; }
+async function pickSite(id) {
+  if (id === curEntry) return;
+  try { await flush(); apply(await api.site(id), false); } catch (e) { toast((e && e.message) || "That didn't work"); } }
 async function doOp(type, data, msg) {
   try { await flush(); const r = await api.op(type, data); closeSheet(); apply(r, false); if (msg) toast(msg); }
   catch (e) { toast((e && e.message) || "That didn't work"); } }
@@ -1173,7 +1182,8 @@ function openPlans() {
     <div class="pls" role="listbox">${plans.map((x) => `<button class="plrow${x.id === curId ? " cur" : ""}" role="option" aria-selected="${x.id === curId}" data-pl="${x.id}"><span class="pn">${esc(x.name)}</span><span class="ps${x.active ? " on" : ""}">${st(x)}</span></button>`).join("")}</div>
     ${idle ? `<div><div class="lbl">Move to “${esc(plan.name)}” automatically</div><div class="minput"><input type="date" id="so" value="${me && me.start_on || ""}" aria-label="Start using this plan on"><span>${me && me.start_on ? "" : "pick a day"}</span></div>
       <div class="tpl" style="margin-top:8px"><button class="btn" data-pl-act="use">Use it now</button><button class="btn" data-pl-act="sched">Switch on that day</button>${me && me.start_on ? `<button class="btn" data-pl-act="unsched">Clear the date</button>` : ""}</div></div>` : ""}
-    <div class="tpl"><div class="lbl">Add a plan</div><button class="btn" data-new="blank">A blank plan</button><button class="btn" data-new="globird_zerohero">GloBird ZeroHero example</button><button class="btn" data-new="copy">A copy of “${esc(plan.name)}”</button></div>
+    <div class="tpl"><div class="lbl">Add a plan to “${esc((sites.find((x) => x.id === curEntry) || {}).title || "this system")}”</div><button class="btn" data-new="blank">A blank plan</button><button class="btn" data-new="globird_zerohero">GloBird ZeroHero example</button><button class="btn" data-new="copy">A copy of “${esc(plan.name)}”</button></div>
+    <div class="tpl"><div class="lbl">A second house, site or inverter with its own prices and sensors?</div><button class="btn" data-pl-act="addsite">Add another system</button></div>
     ${idle ? `<div class="tpl"><button class="btn danger" data-pl-act="del">Delete “${esc(plan.name)}”</button></div>` : ""}
   </div><div class="sh-actions"><span class="spacer"></span><button class="btn fill" data-sh="cancel">Done</button></div>`, ".plrow.cur");
   sheet.querySelector("[data-sh=cancel]").onclick = closeSheet;
@@ -1181,6 +1191,7 @@ function openPlans() {
   sheet.querySelectorAll("[data-new]").forEach((b) => (b.onclick = () => { const k = b.dataset.new;
     doOp("plan_create", k === "copy" ? { copy_from: curId } : k === "blank" ? { name: "New plan" } : { template: k }, "Plan added. It isn't in use until you switch to it."); }));
   sheet.querySelectorAll("[data-pl-act]").forEach((b) => (b.onclick = () => { const k = b.dataset.plAct, so = sheet.querySelector("#so");
+    if (k === "addsite") { closeSheet(); return api.addSite(); }
     if (k === "use") return doOp("plan_activate", { plan_id: curId }, "Now using this plan");
     if (k === "sched") { if (!so || !so.value) return toast("Pick a day first"); return doOp("plan_schedule", { plan_id: curId, start_on: so.value }, "Done. It switches over that day."); }
     if (k === "unsched") return doOp("plan_schedule", { plan_id: curId, start_on: null }, "Date cleared");
@@ -1288,6 +1299,7 @@ if (!cardMode) {
 app.addEventListener("click", (e) => {
   const cn = e.target.closest("[data-conn]"); if (cn) { plan.bat.connected = cn.dataset.conn === "1"; return render(); }
   const a = e.target.closest("[data-act]"), o = e.target.closest("[data-open]"), q = e.target.closest("[data-quick]");
+  const st = e.target.closest("[data-site]"); if (st) return pickSite(st.dataset.site);
   if (a) { const k = a.dataset.act;
     if (k === "useplan") return doOp("plan_activate", { plan_id: curId }, "Now using this plan");
     if (k === "tab-prices") tab = "prices"; if (k === "tab-battery") tab = "battery";
@@ -1408,7 +1420,7 @@ let opts_last = null;
 function apply(r, keepEdits) {
   setCurrency(r.currency); tz = r.time_zone || tz; caps = r.caps || {};
   plans = r.plans || plans; activeId = r.active || activeId;
-  const switched = r.plan_id && r.plan_id !== curId; curId = r.plan_id || curId;
+  sites = r.sites || sites; const switched = (r.plan_id && r.plan_id !== curId) || (r.entry_id && r.entry_id !== curEntry); curId = r.plan_id || curId; curEntry = r.entry_id || curEntry;
   if (!keepEdits || !loaded || switched) { plan = r.plan; savedJson = JSON.stringify(plan); }
   const first = !loaded; loaded = true; clockNow(); if (first || switched) view = today;
   cardMode ? renderCard(opts_last) : _render(); queueFit(); }
@@ -1418,6 +1430,7 @@ watch();
 return {
   setData(r, keepEdits) { apply(r, keepEdits); },
   cur() { return curId; },
+  entry() { return curEntry; },
   setCaps(c, r) { caps = c || {}; if (r && r.plans) { plans = r.plans; activeId = r.active; } },
   tick() { if (!loaded) return; clockNow(); if (cardMode) return renderCard(opts_last); if (!busy()) _render(); queueFit(); },
   card(o) { opts_last = o; renderCard(o); queueFit(); },

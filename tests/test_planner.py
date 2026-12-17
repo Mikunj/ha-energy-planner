@@ -22,11 +22,12 @@ class HAError(Exception):
 
 
 for n in ("homeassistant", "homeassistant.components", "homeassistant.components.http", "homeassistant.helpers",
-          "homeassistant.helpers.dispatcher", "homeassistant.helpers.event", "homeassistant.helpers.storage",
+          "homeassistant.helpers.dispatcher", "homeassistant.helpers.device_registry", "homeassistant.helpers.event", "homeassistant.helpers.storage",
           "homeassistant.loader", "homeassistant.util", "homeassistant.config_entries"):
     _stub(n, **{k: MagicMock() for k in (
         "frontend", "panel_custom", "websocket_api", "StaticPathConfig", "ConfigEntry", "async_dispatcher_send",
         "async_track_time_change", "Store", "async_get_integration", "dt")})
+sys.modules["homeassistant.helpers"].device_registry = sys.modules["homeassistant.helpers.device_registry"]
 _stub("homeassistant.core", HomeAssistant=object, callback=lambda f: f)
 _stub("homeassistant.exceptions", HomeAssistantError=HAError)
 _stub("voluptuous", Required=lambda *a, **k: a[0], Optional=lambda *a, **k: a[0], Any=lambda *a: None)
@@ -45,12 +46,12 @@ class Store:
         Store.saved = data
 
 
-def make():
-    hass = MagicMock()
+def make(title="Home", entry_id="e1", hass=None):
+    hass = hass or MagicMock()
     hass.states.get.return_value = None
     hass.config.time_zone = "Australia/Melbourne"
     data = {"active": "main", "plans": [{"id": "main", "plan": tariff.globird_zerohero(), "start_on": None}]}
-    return Planner(hass, Store(), data, "AUD")
+    return Planner(hass, Store(), data, "AUD", entry_id, title)
 
 
 def run(c):
@@ -123,6 +124,21 @@ def test_payload_views():
     assert [x["active"] for x in r["plans"]] == [True, False]
     assert p.payload("nope")["plan_id"] == "main"
     assert p.payload()["plan"]["name"] == p.plan["name"]
+
+
+
+def test_two_systems_are_independent():
+    from custom_components.energy_planner import DOMAIN, _planner
+    hass = MagicMock(); hass.data = {DOMAIN: {}}
+    a, b = make("Home", "e1", hass), make("Rental", "e2", hass)
+    hass.data[DOMAIN] = {"e1": a, "e2": b}
+    run(b.async_create(None, None, "Winter"))
+    assert len(a.items) == 1 and len(b.items) == 2, "each system keeps its own plans"
+    run(b.async_activate(next(i for i in b.items if i != "main")))
+    assert a.active == "main" and b.active != "main"
+    assert _planner(hass, {"entry_id": "e2"}) is b and _planner(hass, {}) is a and _planner(hass, {"entry_id": "zzz"}) is a
+    r = a.payload()
+    assert r["entry_id"] == "e1" and [x["title"] for x in r["sites"]] == ["Home", "Rental"]
 
 
 if __name__ == "__main__":

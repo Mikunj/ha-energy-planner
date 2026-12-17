@@ -17,7 +17,9 @@ from homeassistant.helpers import selector
 from .const import (
     COMMON_CURRENCIES,
     CONF_CURRENCY,
+    CONF_NAME,
     CONF_SIDEBAR,
+    CONF_SITE,
     CONF_TEMPLATE,
     DOMAIN,
 )
@@ -46,13 +48,17 @@ class EnergyPlannerConfigFlow(ConfigFlow, domain=DOMAIN):
         return EnergyPlannerOptionsFlow()
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        await self.async_set_unique_id(DOMAIN)
-        self._abort_if_unique_id_configured()
+        # One Energy Planner per system (house, site, inverter): add the integration again for the next one.
+        taken = {e.title for e in self._async_current_entries()}
         if user_input is not None:
-            data = {**user_input, CONF_CURRENCY: _clean_currency(user_input[CONF_CURRENCY])}
-            return self.async_create_entry(title="Energy Planner", data=data)
+            name = (user_input.get(CONF_NAME) or "").strip() or "Energy Planner"
+            if name in taken:
+                name = f"{name} {len(taken) + 1}"
+            data = {**user_input, CONF_NAME: name, CONF_CURRENCY: _clean_currency(user_input[CONF_CURRENCY]), CONF_SITE: True}
+            return self.async_create_entry(title=name, data=data)
         schema = vol.Schema(
             {
+                vol.Required(CONF_NAME, default="Energy Planner" if not taken else f"Energy Planner {len(taken) + 1}"): str,
                 vol.Required(CONF_TEMPLATE, default="blank"): selector.SelectSelector(
                     selector.SelectSelectorConfig(
                         options=["blank", "globird_zerohero"],
