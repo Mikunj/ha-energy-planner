@@ -25,8 +25,9 @@ class EnergyPlannerPanel extends HTMLElement {
   set hass(h) { const first = !this._hass; this._hass = h; if (first) this._load(); this._menu(); }
   set narrow(v) { this._narrow = v; this._menu(); }
   set panel(v) { this._panel = v; }
-  connectedCallback() { this._t = setInterval(() => this._refresh(), 30000); }
-  disconnectedCallback() { clearInterval(this._t); if (this._ed) { this._ed.destroy(); this._ed = null; } }
+  // live: refresh on the minute, every minute
+  connectedCallback() { const next = () => { this._t = setTimeout(() => { this._refresh(); next(); }, 60000 - (Date.now() % 60000) + 250); }; clearTimeout(this._t); next(); }
+  disconnectedCallback() { clearTimeout(this._t); if (this._ed) { this._ed.destroy(); this._ed = null; } }
   _menu() { const m = this.shadowRoot.querySelector("ha-menu-button"); if (m) { m.hass = this._hass; m.narrow = this._narrow; } }
   async _load() {
     let r;
@@ -67,8 +68,8 @@ class EnergyPlannerCard extends HTMLElement {
   setConfig(config) { this._config = { show_strip: true, show_battery: true, ...config }; if (this._ed) this._ed.card(this._config); }
   getCardSize() { return 5; }
   set hass(h) { const first = !this._hass; this._hass = h; if (first) this._load(); }
-  connectedCallback() { this._t = setInterval(() => this._ed && this._ed.tick(), 30000); this._poll = setInterval(() => this._load(), 300000); }
-  disconnectedCallback() { clearInterval(this._t); clearInterval(this._poll); if (this._ed) { this._ed.destroy(); this._ed = null; } }
+  connectedCallback() { const next = () => { this._t = setTimeout(() => { if (this._ed) this._ed.tick(); this._load(); next(); }, 60000 - (Date.now() % 60000) + 250); }; clearTimeout(this._t); next(); }
+  disconnectedCallback() { clearTimeout(this._t); if (this._ed) { this._ed.destroy(); this._ed = null; } }
   async _load() {
     if (!this._hass) return;
     let r;
