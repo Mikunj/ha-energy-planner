@@ -658,8 +658,8 @@ function openNew(kind) {
   </div><div class="sh-actions"><span class="spacer"></span><button class="btn" data-sh="cancel">Cancel</button><button class="btn fill" data-sh="create">Create plan</button></div>`, "#nn");
   const nn = sheet.querySelector("#nn"), ni = sheet.querySelector("#ni"), nih = sheet.querySelector("#nih");
   const upd = () => { const id = idSlug(ni.value) || idSlug(nn.value) || "plan";
-    nih.innerHTML = usedIds.has(id) ? `Another plan already uses <code>${id}</code>, so these get <code>_2</code> on the end.`
-      : `Its sensors: <code>sensor.${id}_buy_price</code>, <code>sensor.${id}_sell_price</code>, <code>sensor.${id}_battery_plan</code> and more.`; };
+    nih.innerHTML = usedIds.has(id) ? `Already used by another plan, so <code>_2</code> is added.` : `For example <code>sensor.${id}_buy_price</code>`;
+    nih.classList.toggle("warn", usedIds.has(id)); };
   nn.oninput = () => { D.name = nn.value; if (D.ids == null) ni.value = idSlug(nn.value); upd(); };
   ni.oninput = () => { D.ids = ni.value; upd(); };
   ni.onblur = () => { ni.value = idSlug(ni.value) || idSlug(nn.value); };
@@ -672,7 +672,7 @@ function openNew(kind) {
 const prefixOf = (x) => { const b = (x && x.entities && x.entities.buy) || ""; return /^sensor\.(.+)_buy_price$/.test(b) ? b.slice(7, -10) : ""; };
 function idField(id, value) {
   return `<div><div class="lbl"><label for="${id}">Sensor prefix</label></div><div class="minput"><input id="${id}" value="${esc(value)}" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
-    <div class="hint" id="${id}h" style="margin-top:6px"></div></div>`; }
+    <div class="fhelp" id="${id}h"></div></div>`; }
 function openName() {
   const me = plans.find((x) => x.id === curId), cur = prefixOf(me);
   D = { name: plan.name };
@@ -691,8 +691,8 @@ function openName() {
     closeSheet(); render(); toast("Plan replaced"); })));
   const pi = sheet.querySelector("#pi"), pih = sheet.querySelector("#pih");
   const upd = () => { if (!pi) return; const id = idSlug(pi.value) || cur;
-    pih.innerHTML = id === cur ? `Its sensors: <code>sensor.${id}_buy_price</code>, <code>sensor.${id}_sell_price</code> and more. Pick them in the Energy dashboard, a card or an automation.`
-      : `${used.has(id) ? `Another plan already uses <code>${id}</code>, so these get <code>_2</code> on the end. ` : ""}<b>Changing ids:</b> the Energy dashboard, cards and automations using <code>sensor.${cur}_…</code> must be pointed at <code>sensor.${id}_…</code>.`;
+    pih.innerHTML = id === cur ? `For example <code>sensor.${id}_buy_price</code>`
+      : `${used.has(id) ? "Already used by another plan, so <code>_2</code> is added. " : ""}Anything using the old sensors (Energy dashboard, cards, automations) will need updating.`;
     pih.classList.toggle("warn", id !== cur); };
   sheet.querySelector("#pn").oninput = (e) => (D.name = e.target.value);
   if (pi) { pi.oninput = upd; pi.onblur = () => { pi.value = idSlug(pi.value) || cur; upd(); }; upd(); }
