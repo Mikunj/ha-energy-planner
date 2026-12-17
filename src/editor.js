@@ -448,7 +448,7 @@ function actions(del, delLabel = "Delete") { return `<div class="sh-actions">${d
 function wireActions(onSave, onDelete) {
   sheet.querySelector("[data-sh=cancel]").onclick = closeSheet;
   sheet.querySelector("[data-sh=save]").onclick = () => { if (D && D._bad) return toast("Check the price - it needs to be a number"); const m = onSave(); closeSheet(); render(); toast(m || "Saved"); };
-  const d = sheet.querySelector("[data-sh=delete]"); if (d) d.onclick = () => { const m = onDelete(); closeSheet(); render(); toast(m); }; }
+  const d = sheet.querySelector("[data-sh=delete]"); if (d && onDelete) d.onclick = () => { const m = onDelete(); closeSheet(); render(); toast(m); }; }
 function priceIn(id, label, v, unit, prefix = "") {
   return `<div><div class="lbl"><label for="${id}">${label}</label></div><div class="minput">${prefix ? `<span>${prefix}</span>` : ""}<input id="${id}" inputmode="decimal" value="${cents(v)}" autocomplete="off"><span>${unit}</span></div><div class="echo" id="${id}-echo" aria-live="polite"></div></div>`; }
 function wirePrice(id, set, after) {
@@ -665,8 +665,9 @@ function openName() {
   show(`<div class="sh-head"><h2 id="shTitle">Edit plan</h2></div><div class="sh-body">
     <div><div class="lbl"><label for="pn">Name</label></div><div class="minput"><input id="pn" value="${esc(D.name)}" autocomplete="off"></div></div>
     ${cur ? idField("pi", cur) : ""}
-    <div class="tpl"><div class="lbl">Or start again from</div><button class="btn" data-tpl="blank">A blank plan</button><button class="btn" data-tpl="zh">GloBird ZeroHero example</button></div></div>${actions(plans.length > 1, "Delete plan")}`, "#pn");
+    <div class="tpl"><div class="lbl">Or start again from</div><button class="btn" data-tpl="blank">A blank plan</button><button class="btn" data-tpl="zh">GloBird ZeroHero example</button></div></div>${actions(true, "Delete plan")}`, "#pn");
   const del = sheet.querySelector("[data-sh=delete]");
+  if (plans.length < 2) { del.disabled = true; del.title = "You need at least one plan. Add another one first."; }
   if (del) del.onclick = () => { if (!del.classList.contains("armed")) { del.classList.add("armed"); del.textContent = "Tap again: delete it and its sensors"; return; } doOp("plan_delete", { plan_id: curId }, "Plan deleted"); };
   sheet.querySelectorAll("[data-tpl]").forEach((b) => (b.onclick = () => {
     if (!b.classList.contains("armed")) { sheet.querySelectorAll("[data-tpl]").forEach((x) => { x.classList.remove("armed"); x.textContent = x.dataset.tpl === "zh" ? "GloBird ZeroHero example" : "A blank plan"; }); b.classList.add("armed"); b.textContent = "Tap again to replace this plan"; return; }

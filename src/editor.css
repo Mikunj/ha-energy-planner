@@ -482,3 +482,4 @@ input.rng:focus-visible::-moz-range-thumb { box-shadow:0 0 0 3px var(--card-back
 .tbx .tb-btn .i.sm { width:20px; height:20px; }
 .sh-body .hint b { color:var(--primary-text-color); font-weight:500; }
 .minput #ni { font-family:var(--code-font-family,ui-monospace,monospace); font-size:15px; }
+.btn.danger:disabled { opacity:.45; cursor:not-allowed; }
