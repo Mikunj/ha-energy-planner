@@ -26,7 +26,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_change
 from homeassistant.helpers.storage import Store
 from homeassistant.loader import async_get_integration
-from homeassistant.util import dt as dt_util
+from homeassistant.util import dt as dt_util, slugify
 
 from . import tariff
 from .const import (
@@ -210,7 +210,23 @@ class Hub:
         change()
         await self.hass.config_entries.async_reload(self.entry.entry_id)
 
-    async def async_save(self, plan_id: str, plan: dict[str, Any]) -> str:
+    def rename_entity_ids(self, p: Planner) -> None:
+        """Give a plan's entities ids that match its name, like renaming a device in Settings offers to.
+        Only on request: the Energy dashboard, cards and automations keep using the old ids until re-pointed."""
+        reg = er.async_get(self.hass)
+        base = slugify(p.title)
+        for ent in er.async_entries_for_config_entry(reg, self.entry.entry_id):
+            if not ent.unique_id.startswith(f"{p.prefix}_") or not ent.original_name:
+                continue
+            domain = ent.entity_id.split(".")[0]
+            want = new = f"{domain}.{base}_{slugify(ent.original_name)}"
+            n = 2
+            while new != ent.entity_id and reg.async_get(new) is not None:
+                new, n = f"{want}_{n}", n + 1
+            if new != ent.entity_id:
+                reg.async_update_entity(ent.entity_id, new_entity_id=new)
+
+    async def async_save(self, plan_id: str, plan: dict[str, Any], rename_ids: bool = False) -> str:
         p = self.planners[plan_id]
         clean = tariff.sanitize_plan(plan)
         clean["name"] = unique_name(clean.get("name"), self.names(plan_id))
@@ -220,6 +236,10 @@ class Hub:
         await self.persist()
         if renamed:  # the device and entity names follow the plan name
             await self._apply(lambda: self.hass.config_entries.async_update_subentry(self.entry, sub, title=clean["name"]))
+        if rename_ids:
+            hub = _hub(self.hass)
+            if hub and plan_id in hub.planners:
+                hub.rename_entity_ids(hub.planners[plan_id])
         return plan_id
 
     async def async_create(self, template: str | None, copy_from: str | None, name: str | None) -> str:
@@ -381,7 +401,7 @@ async def _run(hass, connection, msg, op) -> None:
 
 
 @websocket_api.websocket_command(
-    {vol.Required("type"): "energy_planner/save", vol.Required("plan"): dict, vol.Optional("plan_id"): str}
+    {vol.Required("type"): "energy_planner/save", vol.Required("plan"): dict, vol.Optional("plan_id"): str, vol.Optional("rename_ids"): bool}
 )
 @websocket_api.require_admin
 @websocket_api.async_response
@@ -390,7 +410,7 @@ async def ws_save(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
         p = hub.get(msg.get("plan_id"))
         if p is None:
             raise HomeAssistantError("That plan doesn't exist any more")
-        return await hub.async_save(p.plan_id, msg["plan"])
+        return await hub.async_save(p.plan_id, msg["plan"], msg.get("rename_ids", False))
     await _run(hass, connection, msg, op)
 
 

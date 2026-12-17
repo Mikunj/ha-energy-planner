@@ -58,9 +58,23 @@ class Store:
 REG = {}  # (domain, unique_id) -> entity_id
 
 
+class RegEntry:
+    def __init__(self, entity_id, unique_id, original_name):
+        self.entity_id, self.unique_id, self.original_name = entity_id, unique_id, original_name
+
+
+ENTS: dict[str, RegEntry] = {}  # entity_id -> entry
+
+
 class EntityRegistry:
     def async_get_entity_id(self, domain, platform, unique_id):
         return REG.get(unique_id)
+
+    def async_get(self, entity_id):
+        return ENTS.get(entity_id)
+
+    def async_update_entity(self, entity_id, *, new_entity_id):
+        e = ENTS.pop(entity_id); e.entity_id = new_entity_id; ENTS[new_entity_id] = e
 
 
 DEVICES = {}
@@ -78,14 +92,14 @@ _stub("homeassistant.config_entries", ConfigEntry=object, ConfigSubentry=ConfigS
 _stub("homeassistant.core", HomeAssistant=object, callback=lambda f: f)
 _stub("homeassistant.exceptions", HomeAssistantError=HAError)
 dr = _stub("homeassistant.helpers.device_registry", async_get=lambda hass: DeviceRegistry())
-er = _stub("homeassistant.helpers.entity_registry", async_get=lambda hass: EntityRegistry())
+er = _stub("homeassistant.helpers.entity_registry", async_get=lambda hass: EntityRegistry(), async_entries_for_config_entry=lambda reg, eid: list(ENTS.values()))
 _stub("homeassistant.helpers", device_registry=dr, entity_registry=er)
 _stub("homeassistant.helpers.dispatcher", async_dispatcher_send=lambda *a: None)
 _stub("homeassistant.helpers.event", async_track_time_change=lambda *a, **k: (lambda: None))
 _stub("homeassistant.helpers.storage", Store=Store)
 _stub("homeassistant.loader", async_get_integration=AsyncMock())
 dt = MagicMock(now=lambda: datetime(2027, 1, 10, 9, 0), as_local=lambda d: d)
-_stub("homeassistant.util", dt=dt)
+_stub("homeassistant.util", dt=dt, slugify=lambda x: "".join(c if c.isalnum() else "_" for c in x.lower()).strip("_"))
 _stub("voluptuous", Required=lambda *a, **k: a[0], Optional=lambda *a, **k: a[0], Any=lambda *a: None)
 
 import custom_components.energy_planner as ep  # noqa: E402
@@ -269,6 +283,25 @@ def test_settings_changes_reload_but_our_own_do_not_twice():
     h.self_reload = True
     run(ep._entry_changed(hass, entry))
     assert reloads == ["ENTRY"], "our own change already reloads"
+
+
+
+def test_rename_can_also_change_the_sensor_ids():
+    hass, entry = fresh()
+    h = hub(hass)
+    pid = next(iter(h.planners)); pre = h.planners[pid].prefix
+    ENTS.clear()
+    for eid, key, name in [("sensor.globird_zerohero_buy_price", "import_price", "Buy price"), ("binary_sensor.globird_zerohero_free_power", "free_power", "Free power"),
+                           ("sensor.other_buy_price", "xx_import_price", "Buy price")]:
+        ENTS[eid] = RegEntry(eid, f"{pre}_{key}" if not key.startswith("xx") else key, name)
+    ENTS["sensor.new_house_buy_price"] = RegEntry("sensor.new_house_buy_price", "someone_else", "Buy price")  # taken already
+    plan = dict(h.planners[pid].plan); plan["name"] = "New house"
+    run(h.async_save(pid, plan))  # a plain rename keeps the ids
+    assert "sensor.globird_zerohero_buy_price" in ENTS
+    plan = dict(hub(hass).planners[pid].plan)
+    run(hub(hass).async_save(pid, plan, True))
+    assert "sensor.new_house_buy_price_2" in ENTS and "binary_sensor.new_house_free_power" in ENTS
+    assert "sensor.other_buy_price" in ENTS, "other plans' sensors are left alone"
 
 
 if __name__ == "__main__":

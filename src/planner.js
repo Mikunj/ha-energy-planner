@@ -43,7 +43,7 @@ class EnergyPlannerPanel extends HTMLElement {
     this.setAttribute("data-theme", themeFor(this));
     this._ed = mountEditor(this.shadowRoot, {
       hass: () => this._hass,
-      save: (plan, plan_id) => this._hass.callWS({ type: "energy_planner/save", plan, plan_id }),
+      save: (plan, plan_id, rename_ids) => this._hass.callWS({ type: "energy_planner/save", plan, plan_id, ...(rename_ids ? { rename_ids: true } : {}) }),
       op: (type, data) => this._hass.callWS({ type: "energy_planner/" + type, ...data }),
       open: () => {},
     }, false);

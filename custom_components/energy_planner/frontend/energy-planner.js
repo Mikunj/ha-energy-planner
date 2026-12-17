@@ -477,6 +477,11 @@ input.rng:focus-visible::-moz-range-thumb { box-shadow:0 0 0 3px var(--card-back
 .tb-menu .tm-add { display:flex; gap:8px; align-items:center; margin-top:4px; padding-top:10px; border-top:1px solid var(--pp-hair); border-radius:0 0 10px 10px; color:var(--primary-color); font-weight:500; }
 .sh-body .hint { font-size:12.5px; color:var(--secondary-text-color); line-height:1.5; }
 .sh-body .hint code { font-size:11.5px; word-break:break-all; }
+.chk { display:flex; gap:10px; align-items:flex-start; margin-top:10px; font-size:13.5px; cursor:pointer; }
+.chk[hidden] { display:none; }
+.chk input { width:18px; height:18px; margin:1px 0 0; accent-color:var(--primary-color); flex:none; }
+.chk small { display:block; font-size:12px; color:var(--secondary-text-color); margin-top:3px; line-height:1.45; }
+.tbx .tb-btn .i.sm { width:20px; height:20px; }
 `;
 
 function openPanel() {
@@ -519,7 +524,7 @@ class EnergyPlannerPanel extends HTMLElement {
     this.setAttribute("data-theme", themeFor(this));
     this._ed = mountEditor(this.shadowRoot, {
       hass: () => this._hass,
-      save: (plan, plan_id) => this._hass.callWS({ type: "energy_planner/save", plan, plan_id }),
+      save: (plan, plan_id, rename_ids) => this._hass.callWS({ type: "energy_planner/save", plan, plan_id, ...(rename_ids ? { rename_ids: true } : {}) }),
       op: (type, data) => this._hass.callWS({ type: "energy_planner/" + type, ...data }),
       open: () => {},
     }, false);
@@ -678,7 +683,7 @@ const xActive = (x, m, dt) => x.start != null && dayOk(x.days, dt) && inWin(m, x
 /* ================================================================ state */
 let plan = blankPlan(), tab = "prices", view = "wd", nowMin = 0, today = "wd", D = null, opener = null;
 let caps = {}, tz = null, savedJson = "", saveT = null, loaded = false;
-let plans = [], curId = null;
+let plans = [], curId = null, renameIds = false;
 const tbx = root.getElementById("tbx"); let menu = null;
 const app = root.getElementById("app"), scrim = root.getElementById("scrim"), sheet = root.getElementById("sheet");
 const LANES = {
@@ -700,7 +705,8 @@ function autosave() {
   const s = JSON.stringify(plan); if (s === savedJson) return;
   clearTimeout(saveT);
   saveT = setTimeout(() => { const body = clone(plan), j = JSON.stringify(body);
-    api.save(body, curId).then(() => { savedJson = j; }, (e) => toast("Couldn't save: " + ((e && e.message) || "unknown error"))); }, 500); }
+    const ri = renameIds; renameIds = false;
+    api.save(body, curId, ri).then((r) => { savedJson = j; if (r && r.plans) { plans = r.plans; renderTop(); } }, (e) => toast("Couldn't save: " + ((e && e.message) || "unknown error"))); }, 500); }
 function planSummary() {
   const n = plan.buy.rates.length + 1, s = plan.sell.rates.length + 1;
   return `${n} buy price${n > 1 ? "s" : ""} · ${s} feed-in price${s > 1 ? "s" : ""} · ${plan.extras.length} extra${plan.extras.length === 1 ? "" : "s"}`; }
@@ -1166,7 +1172,7 @@ function openExtra(id, type) {
 /* ---------- several plans: switch between them, add, copy, schedule a switch-over ---------- */
 async function flush() {
   if (!saveT) return; clearTimeout(saveT); saveT = null;
-  const body = clone(plan), j = JSON.stringify(body); await api.save(body, curId); savedJson = j; }
+  const body = clone(plan), j = JSON.stringify(body), ri = renameIds; renameIds = false; await api.save(body, curId, ri); savedJson = j; }
 async function doOp(type, data, msg) {
   try { await flush(); const r = await api.op(type, data); closeSheet(); apply(r, false); if (msg) toast(msg); }
   catch (e) { toast((e && e.message) || "That didn't work"); } }
@@ -1178,10 +1184,10 @@ function renderTop() {
   tbx.innerHTML = `<div class="tb-pick"><button class="tb-cur" data-tb="pick" aria-haspopup="listbox" aria-expanded="${menu === "pick"}" title="Switch plan"><span class="tb-nm">${esc(plan.name)}</span>${ic("chev", "tb-chev")}</button>
       ${menu === "pick" ? `<div class="tb-menu" role="listbox" aria-label="Plans">${plans.map((x) => `<button role="option" aria-selected="${x.id === curId}" data-pl="${x.id}"><span class="tm-t">${esc(x.name)}</span><span class="tm-s">${esc(sensorOf(x))}</span>${x.id === curId ? ic("check", "tm-ok") : ""}</button>`).join("")}
         <button class="tm-add" data-tb="new">${ic("plus", "sm")}New plan</button></div>` : ""}</div>
+    <button class="tb-btn" data-open-name title="Edit plan" aria-label="Edit plan">${ic("pencil", "sm")}</button>
     <span class="tb-sp"></span>
     <div class="tb-pick"><button class="tb-btn" data-tb="new" aria-haspopup="menu" aria-expanded="${menu === "new"}" title="New plan">${ic("plus")}<span class="tb-lbl">New plan</span></button>
-      ${menu === "new" ? `<div class="tb-menu right" role="menu" aria-label="New plan">${NEW.map(([k, t, d]) => `<button role="menuitem" data-new="${k}"><span class="tm-t">${t}</span><span class="tm-s">${d}</span></button>`).join("")}</div>` : ""}</div>
-    <button class="tb-btn" data-open-name title="Edit plan" aria-label="Edit plan">${ic("pencil")}</button>`;
+      ${menu === "new" ? `<div class="tb-menu right" role="menu" aria-label="New plan">${NEW.map(([k, t, d]) => `<button role="menuitem" data-new="${k}"><span class="tm-t">${t}</span><span class="tm-s">${d}</span></button>`).join("")}</div>` : ""}</div>`;
 }
 function setMenu(m) { menu = m; renderTop(); const f = tbx && tbx.querySelector(".tb-menu [aria-selected=true], .tb-menu button"); if (f) f.focus(); }
 if (tbx) {
@@ -1203,7 +1209,8 @@ if (tbx) {
 function openName() {
   D = { name: plan.name };
   const me = plans.find((x) => x.id === curId), ents = me && me.entities ? [me.entities.buy, me.entities.sell].filter(Boolean) : [];
-  show(`<div class="sh-head"><h2 id="shTitle">Edit plan</h2></div><div class="sh-body"><div><div class="lbl"><label for="pn">Name</label></div><div class="minput"><input id="pn" value="${esc(D.name)}"></div></div>
+  show(`<div class="sh-head"><h2 id="shTitle">Edit plan</h2></div><div class="sh-body"><div><div class="lbl"><label for="pn">Name</label></div><div class="minput"><input id="pn" value="${esc(D.name)}"></div>
+      ${ents.length ? `<label class="chk" id="ridw" hidden><input type="checkbox" id="rid"><span>Also change the sensor ids to match<small id="ridx"></small></span></label>` : ""}</div>
     ${ents.length ? `<div class="hint">This plan's sensors: <code>${ents.map(esc).join("</code>, <code>")}</code>. Pick them in the Energy dashboard, a card or an automation.</div>` : ""}
     <div class="tpl"><div class="lbl">Or start again from</div><button class="btn" data-tpl="blank">A blank plan</button><button class="btn" data-tpl="zh">GloBird ZeroHero example</button></div></div>${actions(plans.length > 1, "Delete plan")}`, "#pn");
   const del = sheet.querySelector("[data-sh=delete]");
@@ -1212,8 +1219,12 @@ function openName() {
     if (!b.classList.contains("armed")) { sheet.querySelectorAll("[data-tpl]").forEach((x) => { x.classList.remove("armed"); x.textContent = x.dataset.tpl === "zh" ? "GloBird ZeroHero example" : "A blank plan"; }); b.classList.add("armed"); b.textContent = "Tap again to replace this plan"; return; }
     const keep = plan.bat; plan = b.dataset.tpl === "zh" ? zeroHero() : blankPlan(); plan.bat = { ...plan.bat, connected: keep.connected, reserve: keep.reserve };
     closeSheet(); render(); toast("Plan replaced"); }));
-  sheet.querySelector("#pn").oninput = (e) => (D.name = e.target.value);
-  wireActions(() => { plan.name = D.name.trim() || "My plan"; }); }
+  const slug = (x) => x.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") || "plan";
+  sheet.querySelector("#pn").oninput = (e) => { D.name = e.target.value; const w = sheet.querySelector("#ridw"); if (!w) return;
+    const nn = D.name.trim(); w.hidden = !nn || nn === plan.name;
+    sheet.querySelector("#ridx").textContent = ` (sensor.${slug(nn)}_buy_price…). The Energy dashboard, cards and automations using the old ids must be pointed at the new ones.`; };
+  wireActions(() => { const nn = D.name.trim() || "My plan"; const rid = sheet.querySelector("#rid");
+    if (nn !== plan.name && rid && rid.checked) renameIds = true; plan.name = nn; }); }
 function openJSON(title, obj) {
   show(`<div class="sh-head"><h2 id="shTitle">${title}</h2></div><div class="sh-body"><pre class="json">${esc(JSON.stringify(obj, null, 2))}</pre></div><div class="sh-actions"><span class="spacer"></span><button class="btn fill" data-sh="cancel">Close</button></div>`, "[data-sh]");
   sheet.querySelector("[data-sh=cancel]").onclick = closeSheet; }
