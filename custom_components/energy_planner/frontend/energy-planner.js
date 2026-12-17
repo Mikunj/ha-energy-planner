@@ -272,12 +272,23 @@ const priceSeg = (plan, seg) => seg.p
   : { label: "Standard", imp: plan.imp, exp: plan.exp, std: true };
 
 function suggest(plan) {
-  const ss = segs(plan.days.week).map((s) => ({ ...s, ...priceSeg(plan, s) }));
-  const len = (s) => s.end - s.start;
-  const cheap = [...ss].sort((a, b) => a.imp - b.imp || len(b) - len(a))[0];
-  const dear = [...ss].sort((a, b) => b.imp - a.imp || len(b) - len(a))[0];
+  // merge neighbouring blocks that cost the same to import (also across midnight), so a Peak split in rows stays one block
+  let ss = segs(plan.days.week).map((s) => ({ ...s, ...priceSeg(plan, s) }));
+  const merged = [];
+  ss.forEach((s) => {
+    const last = merged[merged.length - 1];
+    if (last && Math.abs(last.imp - s.imp) < 0.0005) last.end = s.end; else merged.push({ ...s });
+  });
+  if (merged.length > 1 && Math.abs(merged[0].imp - merged[merged.length - 1].imp) < 0.0005) {
+    merged[0].start = merged[merged.length - 1].start;
+    merged.pop();
+  }
+  ss = merged;
+  const len = (s) => (((s.end - s.start) % 1440) + 1440) % 1440 || 1440;
   const w = [];
   if (ss.length < 2) return w;
+  const cheap = [...ss].sort((a, b) => a.imp - b.imp || len(b) - len(a))[0];
+  const dear = [...ss].sort((a, b) => b.imp - a.imp || len(b) - len(a))[0];
   w.push({ id: "auto_charge", kind: "charge", start: cheap.start, end: cheap.end, target: 100, style: "full", maxKw: null, why: cheap.label });
   if (dear !== cheap && dear.imp > cheap.imp) w.push({ id: "auto_use", kind: "use", start: dear.start, end: dear.end, why: dear.label });
   return w;

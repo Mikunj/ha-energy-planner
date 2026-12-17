@@ -108,6 +108,27 @@ class BatteryTests(unittest.TestCase):
         self.assertEqual((s["action"], s["target"], s["style"], s["max_kw"]), ("charging", 80, "gentle", 3))
         self.assertEqual(s["until"], at(2026, 12, 17, 5))
 
+    def test_suggestion_merges_split_rows_with_same_price(self):
+        plan = t.blank_plan("split")
+        plan["imp"] = 0.308
+        plan["days"]["week"] = [
+            {"id": "a", "label": "Shoulder", "start": 1380, "end": 660, "imp": 0.308, "exp": 0},
+            {"id": "b", "label": "Off-peak", "start": 660, "end": 840, "imp": 0.0, "exp": 0},
+            {"id": "c", "label": "Shoulder", "start": 840, "end": 960, "imp": 0.308, "exp": 0},
+            {"id": "d", "label": "Peak", "start": 960, "end": 1080, "imp": 0.407, "exp": 0.02},
+            {"id": "e", "label": "Peak + Super", "start": 1080, "end": 1200, "imp": 0.407, "exp": 0.05},
+            {"id": "f", "label": "Peak", "start": 1200, "end": 1380, "imp": 0.407, "exp": 0.0},
+        ]
+        wins = t.suggest_windows(plan)
+        self.assertEqual((wins[0]["start"], wins[0]["end"]), (660, 840))
+        self.assertEqual((wins[1]["start"], wins[1]["end"]), (960, 1380))
+
+    def test_suggestion_window_wrapping_midnight(self):
+        plan = t.blank_plan("night")
+        plan["days"]["week"] = [{"id": "n", "label": "Night", "start": 1320, "end": 360, "imp": 0.1, "exp": 0}]
+        wins = t.suggest_windows(plan)
+        self.assertEqual((wins[0]["start"], wins[0]["end"]), (1320, 360))
+
     def test_flat_tariff_has_no_suggestion(self):
         self.assertEqual(t.suggest_windows(t.blank_plan()), [])
 

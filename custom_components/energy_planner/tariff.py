@@ -251,14 +251,35 @@ def price_state(plan: dict[str, Any], now: datetime) -> dict[str, Any]:
 
 
 # -------------------------------------------------------------------- battery
+def _import_blocks(plan: dict[str, Any]) -> list[dict[str, Any]]:
+    """Day blocks merged by import price only (so Peak split in rows stays one block).
+
+    Blocks that touch across midnight with the same price are joined too.
+    """
+    blocks = [dict(b) for b in day_schedule(plan, date(2024, 1, 1))]  # a Monday
+    merged: list[dict[str, Any]] = []
+    for b in blocks:
+        if merged and abs(merged[-1]["imp"] - b["imp"]) < 0.0005:
+            merged[-1]["end"] = b["end"]
+        else:
+            merged.append(b)
+    if len(merged) > 1 and abs(merged[0]["imp"] - merged[-1]["imp"]) < 0.0005:
+        merged[0]["start"] = merged[-1]["start"]  # wraps past midnight
+        merged.pop()
+    return merged
+
+
 def suggest_windows(plan: dict[str, Any]) -> list[dict[str, Any]]:
     """Charge in the cheapest block, use the battery in the dearest block."""
-    blocks = day_schedule(plan, date(2024, 1, 1))  # a Monday
+    blocks = _import_blocks(plan)
     if len(blocks) < 2:
         return []
-    longest = lambda b: b["end"] - b["start"]  # noqa: E731
-    cheap = sorted(blocks, key=lambda b: (b["imp"], -longest(b)))[0]
-    dear = sorted(blocks, key=lambda b: (-b["imp"], -longest(b)))[0]
+
+    def length(b: dict[str, Any]) -> int:
+        return (b["end"] - b["start"]) % 1440 or 1440
+
+    cheap = sorted(blocks, key=lambda b: (b["imp"], -length(b)))[0]
+    dear = sorted(blocks, key=lambda b: (-b["imp"], -length(b)))[0]
     wins = [
         {"id": "auto_charge", "kind": "charge", "start": cheap["start"], "end": cheap["end"],
          "target": 100, "style": "full", "maxKw": None, "why": cheap["label"]}

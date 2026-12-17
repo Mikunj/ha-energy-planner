@@ -30,7 +30,7 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 PLATFORMS = ["sensor", "binary_sensor"]
-_VERSION = "0.1.0"
+_VERSION = "0.1.1"
 
 
 class Planner:
