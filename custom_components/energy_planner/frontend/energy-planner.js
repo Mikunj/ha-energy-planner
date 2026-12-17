@@ -495,6 +495,8 @@ input.rng:focus-visible::-moz-range-thumb { box-shadow:0 0 0 3px var(--card-back
 .fhelp { margin:6px 4px 0; font-size:12px; line-height:1.45; color:var(--secondary-text-color); }
 .fhelp code { font-size:11.5px; background:none; padding:0; white-space:nowrap; }
 .fhelp.warn { color:var(--warning-color); }
+.minput.ha-pick { display:block; padding:0; border:0; background:none; min-height:0; }
+.minput.ha-pick ha-selector { display:block; }
 `;
 
 function openPanel() {
@@ -1158,6 +1160,20 @@ function sensorOptions(sel) {
     .sort((x, y) => score(x) - score(y) || String(x.attributes.friendly_name || x.entity_id).localeCompare(String(y.attributes.friendly_name || y.entity_id))).slice(0, 300);
   if (sel && !list.some((s) => s.entity_id === sel)) list.unshift({ entity_id: sel, attributes: {} });
   return `<option value="">Don't count, assume always on</option>` + list.map((s) => `<option value="${esc(s.entity_id)}"${s.entity_id === sel ? " selected" : ""}>${esc(s.attributes.friendly_name || s.entity_id)} (${esc(s.entity_id)})</option>`).join(""); }
+/* Home Assistant's own entity picker (search, icons, names). Loaded on demand; the plain list stays as a fallback. */
+async function haPicker() {
+  if (customElements.get("ha-selector")) return true;
+  try {
+    if (window.loadCardHelpers) { const h = await window.loadCardHelpers(); const c = await h.createCardElement({ type: "entities", entities: [] }); if (c && c.constructor.getConfigElement) await c.constructor.getConfigElement(); }
+    await Promise.race([customElements.whenDefined("ha-selector"), new Promise((res) => setTimeout(res, 3000))]);
+  } catch (e) { /* fall back to the plain list */ }
+  return !!customElements.get("ha-selector"); }
+async function mountEntityPicker(host, value, onPick) {
+  const hass = api.hass(); if (!host || !hass || !(await haPicker()) || !host.isConnected) return;
+  const el = document.createElement("ha-selector");
+  el.hass = hass; el.selector = { entity: { filter: { domain: "sensor", device_class: "energy" } } }; el.value = value || ""; el.required = false;
+  el.addEventListener("value-changed", (e) => { e.stopPropagation(); onPick(e.detail.value || null); });
+  host.replaceChildren(el); host.classList.add("ha-pick"); }
 function openAddExtra() {
   show(`<div class="sh-head"><h2 id="shTitle">Add an extra</h2></div><div class="sh-body"><div class="choices">
     ${Object.entries(XT).map(([k, T]) => `<button class="choice" data-x="${k}" style="--c:${T.c}"><span class="ic">${ic(T.icon)}</span><span><b>${T.name}</b><small>${T.desc}</small></span></button>`).join("")}
@@ -1177,7 +1193,7 @@ function openExtra(id, type) {
     <div class="toggle-row"><div class="txt"><label for="capOn">Only for the first few kWh in this window</label><small>Bills often call this “Step 1”. The count starts again each time the window opens.</small></div><label class="sw"><input type="checkbox" id="capOn" ${D.cap_kwh ? "checked" : ""}><span class="tr"></span><span class="th"></span></label></div>
     <div id="capBox" ${D.cap_kwh ? "" : "hidden"} style="display:${D.cap_kwh ? "grid" : "none"};gap:10px">
       <div><div class="lbl"><label for="cap">Up to</label></div><div class="minput"><input id="cap" inputmode="decimal" value="${D.cap_kwh || 5}"><span>kWh per window</span></div></div>
-      <div><div class="lbl"><label for="csen">Count exports with</label></div><div class="minput"><select id="csen">${sensorOptions(D.cap_sensor)}</select></div><div class="hint">Any meter that adds up exported kWh works, a daily or a lifetime total. Its reading is noted when the window opens.</div></div></div>`;
+      <div><div class="lbl"><label for="csen">Count exports with</label></div><div class="minput" id="csenw"><select id="csen">${sensorOptions(D.cap_sensor)}</select></div><div class="hint">Any meter that adds up exported kWh, daily or lifetime. Leave empty to assume every window gets the full amount.</div></div></div>`;
   else if (type === "daily_credit") body = `<div><div class="lbl"><label for="amt">You get</label></div><div class="minput"><span>${CUR.sym}</span><input id="amt" inputmode="decimal" value="${D.amount.toFixed(2)}"><span>a day</span></div></div>
     <div><div class="lbl">If you use almost no grid power</div><div class="times">${tstep("start", "From", D.start)}${tstep("end", "Until", D.end)}</div><div class="wrapnote" id="wn" style="margin-top:6px"></div></div>
     <details class="more"><summary>What counts as “almost no”?</summary><div><div class="minput"><input id="lim" inputmode="decimal" value="${D.limit_kwh_h}" aria-label="Limit"><span>kWh per hour or less</span></div></div></details>`;
@@ -1196,7 +1212,8 @@ function openExtra(id, type) {
     const on = sheet.querySelector("#capOn"), box = sheet.querySelector("#capBox"), cap = sheet.querySelector("#cap");
     on.onchange = () => { box.hidden = !on.checked; box.style.display = on.checked ? "grid" : "none"; D.cap_kwh = on.checked ? parseFloat(cap.value) || 5 : null; after(); };
     cap.oninput = () => { D.cap_kwh = parseFloat(cap.value) || null; after(); };
-    sheet.querySelector("#csen").onchange = (e) => (D.cap_sensor = e.target.value || null); }
+    sheet.querySelector("#csen").onchange = (e) => (D.cap_sensor = e.target.value || null);
+    mountEntityPicker(sheet.querySelector("#csenw"), D.cap_sensor, (v) => (D.cap_sensor = v)); }
   const amt = sheet.querySelector("#amt"); if (amt) amt.oninput = () => { D.amount = parseDollars(amt.value) || 0; after(); };
   const lim = sheet.querySelector("#lim"); if (lim) lim.oninput = () => { D.limit_kwh_h = parseFloat(lim.value) || 0; after(); };
   wireTsteps(sheet, (k) => D[k], (k, v) => (D[k] = v), after); after();
@@ -1413,7 +1430,9 @@ app.addEventListener("change", (e) => { const t = e.target, k = t.dataset.bat; i
     if (!B.windows.length) B.windows = seedWins(); B.auto = false; rerender("bAuto"); return toast("Now you can change the times"); }
   if (k === "xbonus") { B.exportBonus = t.checked; rerender("bX"); return toast(t.checked ? "The battery will also export during your bonus window" : "No longer exporting during your bonus window"); } });
 scrim.addEventListener("click", (e) => { if (e.target === scrim) closeSheet(); });
-var onKey = (e) => { if (e.key !== "Escape") return; if (cnf) { e.stopPropagation(); closeConfirm(); const d = sheet.querySelector("[data-sh=delete]"); if (d) d.focus(); return; } if (scrim && scrim.classList.contains("open")) closeSheet(); };
+var onKey = (e) => { if (e.key !== "Escape") return;
+  if (e.defaultPrevented || e.composedPath().some((n) => n.tagName && /^(HA-SELECTOR|HA-ENTITY-PICKER|HA-GENERIC-PICKER|HA-PICKER|HA-BOTTOM-SHEET|HA-DIALOG|WA-)/.test(n.tagName))) return;   /* Escape inside HA's picker closes only the picker */
+  if (cnf) { e.stopPropagation(); closeConfirm(); const d = sheet.querySelector("[data-sh=delete]"); if (d) d.focus(); return; } if (scrim && scrim.classList.contains("open")) closeSheet(); };
 }
 let tt; function toast(m) { const t = root.getElementById("toast"); t.textContent = m; t.classList.add("show"); clearTimeout(tt); tt = setTimeout(() => t.classList.remove("show"), 2800); }
 
