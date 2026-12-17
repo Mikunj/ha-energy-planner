@@ -605,12 +605,12 @@ const sensorOf = (x) => (x && x.entities && x.entities.buy) || "";
 function renderTop() {
   if (!tbx) return;
   const NEW = [["blank", "Blank plan", "Start from one price"], ["globird_zerohero", "GloBird ZeroHero example", "Peak, free and feed-in times filled in"], ["copy", `Copy of “${esc(plan.name)}”`, "Same prices, edit from there"]];
-  tbx.innerHTML = `<div class="tb-pick"><button class="tb-cur" data-tb="pick" aria-haspopup="listbox" aria-expanded="${menu === "pick"}" title="Switch plan"><span class="tb-nm">${esc(plan.name)}</span>${ic("chev", "tb-chev")}</button>
+  tbx.innerHTML = `<div class="tb-pick"><button class="tb-cur" data-tb="pick" aria-haspopup="listbox" aria-expanded="${menu === "pick"}" aria-label="Plan: ${esc(plan.name)}. Switch plan"><span class="tb-nm">${esc(plan.name)}</span>${ic("chev", "tb-chev")}</button>
       ${menu === "pick" ? `<div class="tb-menu" role="listbox" aria-label="Plans">${plans.map((x) => `<button role="option" aria-selected="${x.id === curId}" data-pl="${x.id}"><span class="tm-t">${esc(x.name)}</span><span class="tm-s">${esc(sensorOf(x))}</span>${x.id === curId ? ic("check", "tm-ok") : ""}</button>`).join("")}
         <button class="tm-add" data-tb="new">${ic("plus", "sm")}New plan</button></div>` : ""}</div>
     <button class="tb-btn" data-open-name title="Edit plan" aria-label="Edit plan">${ic("pencil", "sm")}</button>
     <span class="tb-sp"></span>
-    <div class="tb-pick"><button class="tb-btn" data-tb="new" aria-haspopup="menu" aria-expanded="${menu === "new"}" title="New plan">${ic("plus")}<span class="tb-lbl">New plan</span></button>
+    <div class="tb-pick"><button class="tb-btn" data-tb="new" aria-haspopup="menu" aria-expanded="${menu === "new"}" aria-label="New plan">${ic("plus")}<span class="tb-lbl">New plan</span></button>
       ${menu === "new" ? `<div class="tb-menu right" role="menu" aria-label="New plan">${NEW.map(([k, t, d]) => `<button role="menuitem" data-new="${k}"><span class="tm-t">${t}</span><span class="tm-s">${d}</span></button>`).join("")}</div>` : ""}</div>`;
 }
 function setMenu(m) { menu = m; renderTop(); const f = tbx && tbx.querySelector(".tb-menu [aria-selected=true], .tb-menu button"); if (f) f.focus(); }
