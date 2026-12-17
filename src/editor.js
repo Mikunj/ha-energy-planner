@@ -671,7 +671,7 @@ function openNew(kind) {
 
 const prefixOf = (x) => { const b = (x && x.entities && x.entities.buy) || ""; return /^sensor\.(.+)_buy_price$/.test(b) ? b.slice(7, -10) : ""; };
 function idField(id, value) {
-  return `<div><div class="lbl"><label for="${id}">Sensor ids</label></div><div class="minput"><span>sensor.</span><input id="${id}" value="${esc(value)}" autocomplete="off" spellcheck="false"><span>_buy_price</span></div>
+  return `<div><div class="lbl"><label for="${id}">Sensor prefix</label></div><div class="minput"><input id="${id}" value="${esc(value)}" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
     <div class="hint" id="${id}h" style="margin-top:6px"></div></div>`; }
 function openName() {
   const me = plans.find((x) => x.id === curId), cur = prefixOf(me);
