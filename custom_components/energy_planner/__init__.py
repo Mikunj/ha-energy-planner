@@ -15,12 +15,18 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_change
 from homeassistant.helpers.storage import Store
+from homeassistant.loader import async_get_integration
 from homeassistant.util import dt as dt_util
 
 from . import tariff
 from .const import (
+    CONF_CURRENCY,
+    CONF_SIDEBAR,
+    CONF_TEMPLATE,
     DOMAIN,
     JS_FILE,
+    PANEL_ICON,
+    PANEL_TITLE,
     PANEL_URL,
     SIGNAL_UPDATE,
     STATIC_URL,
@@ -30,16 +36,17 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 PLATFORMS = ["sensor", "binary_sensor"]
-_VERSION = "0.1.1"
+_JS_URL = "js_url"  # key in hass.data[DOMAIN]
 
 
 class Planner:
     """Holds the plan and works out what is happening right now."""
 
-    def __init__(self, hass: HomeAssistant, store: Store, plan: dict[str, Any]) -> None:
+    def __init__(self, hass: HomeAssistant, store: Store, plan: dict[str, Any], currency: str) -> None:
         self.hass = hass
         self._store = store
         self.plan = plan
+        self.currency = currency
         self.snap: dict[str, Any] = {}
         self._unsub = None
         self.refresh()
@@ -80,7 +87,7 @@ class Planner:
         iso = lambda d: d.isoformat() if d else None  # noqa: E731
         return {
             "plan": self.plan,
-            "currency": self.hass.config.currency,
+            "currency": self.currency,
             "suggested": tariff.suggest_windows(self.plan),
             "now": {
                 "price": {
@@ -96,7 +103,7 @@ class Planner:
 
 
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
-    """Register the websocket API, the front-end file and the sidebar panel once."""
+    """Once per start: websocket API and the front-end file. The panel itself belongs to the entry."""
     websocket_api.async_register_command(hass, ws_get)
     websocket_api.async_register_command(hass, ws_save)
 
@@ -104,33 +111,45 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     await hass.http.async_register_static_paths(
         [StaticPathConfig(STATIC_URL, str(js_dir), cache_headers=False)]
     )
-    url = f"{STATIC_URL}/{JS_FILE}?v={_VERSION}"
+    version = (await async_get_integration(hass, DOMAIN)).version
+    url = f"{STATIC_URL}/{JS_FILE}?v={version}"
+    hass.data.setdefault(DOMAIN, {})[_JS_URL] = url
     frontend.add_extra_js_url(hass, url)
+    return True
+
+
+async def _async_register_panel(hass: HomeAssistant, show_sidebar: bool) -> None:
+    """(Re)register the editor page. Hidden from the sidebar it still opens at /energy-planner."""
+    frontend.async_remove_panel(hass, PANEL_URL, warn_if_unknown=False)
     await panel_custom.async_register_panel(
         hass,
         webcomponent_name="energy-planner-panel",
         frontend_url_path=PANEL_URL,
-        module_url=url,
-        sidebar_title="Energy Planner",
-        sidebar_icon="mdi:lightning-bolt-circle",
+        module_url=hass.data[DOMAIN][_JS_URL],
+        sidebar_title=PANEL_TITLE if show_sidebar else None,
+        sidebar_icon=PANEL_ICON if show_sidebar else None,
         require_admin=True,
     )
-    return True
+
+
+def entry_currency(hass: HomeAssistant, entry: ConfigEntry) -> str:
+    return entry.options.get(CONF_CURRENCY) or entry.data.get(CONF_CURRENCY) or hass.config.currency
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     store = Store(hass, STORAGE_VERSION, STORAGE_KEY)
     plan = await store.async_load()
     if plan is None:
-        make = tariff.TEMPLATES.get(entry.data.get("template"), tariff.blank_plan)
+        make = tariff.TEMPLATES.get(entry.data.get(CONF_TEMPLATE), tariff.blank_plan)
         plan = make()
         await store.async_save(plan)
     else:
         plan = tariff.sanitize_plan(plan)
 
-    planner = Planner(hass, store, plan)
+    planner = Planner(hass, store, plan, entry_currency(hass, entry))
     planner.start()
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = planner
+    await _async_register_panel(hass, entry.options.get(CONF_SIDEBAR, True))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
@@ -139,12 +158,13 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if ok:
         hass.data[DOMAIN].pop(entry.entry_id).stop()
+        frontend.async_remove_panel(hass, PANEL_URL, warn_if_unknown=False)
     return ok
 
 
 def _planner(hass: HomeAssistant) -> Planner | None:
     items = hass.data.get(DOMAIN) or {}
-    return next(iter(items.values()), None)
+    return next((v for v in items.values() if isinstance(v, Planner)), None)
 
 
 @websocket_api.websocket_command({vol.Required("type"): "energy_planner/get"})

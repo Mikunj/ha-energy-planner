@@ -18,11 +18,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
     e = entry.entry_id
     async_add_entities(
         [
-            ImportPrice(p, e),
-            ExportPrice(p, e),
-            CurrentPeriod(p, e),
+            BuyPrice(p, e),
+            SellPrice(p, e),
+            PricePeriod(p, e),
             NextChange(p, e),
-            BatteryAction(p, e),
+            BatteryPlan(p, e),
             SupplyCharge(p, e),
         ]
     )
@@ -34,12 +34,14 @@ class _Price(PlannerEntity, SensorEntity):
 
     @property
     def native_unit_of_measurement(self) -> str:
-        return f"{self.hass.config.currency}/kWh"
+        return f"{self.planner.currency}/kWh"
 
 
-class ImportPrice(_Price):
+class BuyPrice(_Price):
+    """What you pay per kWh right now (the bill calls it usage / import)."""
+
     def __init__(self, planner, entry_id):
-        super().__init__(planner, entry_id, "import_price", "Import price")
+        super().__init__(planner, entry_id, "import_price", "buy_price")
 
     @property
     def native_value(self) -> float:
@@ -50,20 +52,22 @@ class ImportPrice(_Price):
         return {"category": self.planner.snap["price"]["category"]}
 
 
-class ExportPrice(_Price):
+class SellPrice(_Price):
+    """What you earn per kWh exported right now (the bill calls it feed-in / export)."""
+
     def __init__(self, planner, entry_id):
-        super().__init__(planner, entry_id, "export_price", "Export price")
+        super().__init__(planner, entry_id, "export_price", "sell_price")
 
     @property
     def native_value(self) -> float:
         return round(self.planner.snap["price"]["exp"], 5)
 
 
-class CurrentPeriod(PlannerEntity, SensorEntity):
+class PricePeriod(PlannerEntity, SensorEntity):
     _attr_icon = "mdi:clock-time-four-outline"
 
     def __init__(self, planner, entry_id):
-        super().__init__(planner, entry_id, "current_period", "Current period")
+        super().__init__(planner, entry_id, "current_period", "price_period")
 
     @property
     def native_value(self) -> str:
@@ -93,7 +97,7 @@ class NextChange(PlannerEntity, SensorEntity):
     _attr_icon = "mdi:update"
 
     def __init__(self, planner, entry_id):
-        super().__init__(planner, entry_id, "next_change", "Next price change")
+        super().__init__(planner, entry_id, "next_change", "next_price_change")
 
     @property
     def native_value(self):
@@ -105,17 +109,22 @@ class NextChange(PlannerEntity, SensorEntity):
         return {"next_period": n["label"], "next_import_price": n["imp"], "next_export_price": n["exp"]}
 
 
-class BatteryAction(PlannerEntity, SensorEntity):
+_BATTERY_STATES = {"charging": "charge", "discharging": "discharge", "holding": "hold"}
+
+
+class BatteryPlan(PlannerEntity, SensorEntity):
+    """What the plan wants the battery to do right now. It only reports; automations act on it."""
+
     _attr_device_class = SensorDeviceClass.ENUM
-    _attr_options = ["charging", "discharging", "holding"]
+    _attr_options = list(_BATTERY_STATES.values())
     _attr_icon = "mdi:battery-clock"
 
     def __init__(self, planner, entry_id):
-        super().__init__(planner, entry_id, "battery_action", "Battery should be")
+        super().__init__(planner, entry_id, "battery_action", "battery_plan")
 
     @property
     def native_value(self) -> str:
-        return self.planner.snap["battery"]["action"]
+        return _BATTERY_STATES[self.planner.snap["battery"]["action"]]
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
@@ -135,7 +144,7 @@ class SupplyCharge(PlannerEntity, SensorEntity):
     _attr_icon = "mdi:transmission-tower"
 
     def __init__(self, planner, entry_id):
-        super().__init__(planner, entry_id, "daily_supply_charge", "Daily supply charge")
+        super().__init__(planner, entry_id, "daily_supply_charge", "daily_supply_charge")
 
     @property
     def native_value(self) -> float:
@@ -144,4 +153,4 @@ class SupplyCharge(PlannerEntity, SensorEntity):
 
     @property
     def native_unit_of_measurement(self) -> str:
-        return f"{self.hass.config.currency}/day"
+        return f"{self.planner.currency}/day"

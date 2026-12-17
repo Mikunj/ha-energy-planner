@@ -13,7 +13,7 @@ const params=new URLSearchParams(location.search);
 if(params.get('dark')){document.body.classList.add('dark');document.documentElement.classList.add('dark');}
 window.__saved=[];
 const plan={name:"GloBird ZeroHero",imp:0.308,exp:0,split:false,days:{week:[{id:"free",label:"Free",start:660,end:840,imp:0,exp:0},{id:"peak",label:"Peak",start:960,end:1380,imp:0.407,exp:0.02}],weekend:null},bonus:{on:true,name:"ZeroHero credit",amount:1,start:1080,end:1260,limit:0.03},supply:{on:false,amount:0},bat:{connected:false,auto:true,reserve:20,windows:[]}};
-const hass={callWS:async m=>{if(m.type==='energy_planner/save'){window.__saved.push(JSON.parse(JSON.stringify(m.plan)));return{}}return{plan}}};
+const hass={callWS:async m=>{if(m.type==='energy_planner/save'){window.__saved.push(JSON.parse(JSON.stringify(m.plan)));return{}}return{plan,currency:new URLSearchParams(location.search).get('cur')||'AUD'}}};
 const card=document.createElement('energy-planner-card');card.setConfig({show_strip:true,show_battery:true});card.hass=hass;document.getElementById('c').appendChild(card);
 const p=document.getElementById('p');p.hass=hass;p.narrow=false;
 if(params.get('card')==='only')p.style.display='none';else document.getElementById('c').style.display='none';

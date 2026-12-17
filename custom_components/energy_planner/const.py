@@ -4,5 +4,17 @@ STORAGE_KEY = "energy_planner.plan"
 STORAGE_VERSION = 1
 SIGNAL_UPDATE = "energy_planner_update"
 PANEL_URL = "energy-planner"
+PANEL_TITLE = "Energy Planner"
+PANEL_ICON = "mdi:lightning-bolt-circle"
 STATIC_URL = "/energy_planner_static"
 JS_FILE = "energy-planner.js"
+
+CONF_TEMPLATE = "template"
+CONF_CURRENCY = "currency"
+CONF_SIDEBAR = "show_sidebar"
+
+# Shown first in the currency picker. Any other ISO 4217 code can be typed in.
+COMMON_CURRENCIES = [
+    "AUD", "NZD", "USD", "CAD", "GBP", "EUR", "CHF", "SEK", "NOK", "DKK",
+    "SGD", "HKD", "JPY", "INR", "ZAR", "BRL", "MXN", "PLN", "CZK", "HUF", "ILS", "AED",
+]

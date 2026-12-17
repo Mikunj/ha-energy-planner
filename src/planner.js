@@ -30,16 +30,24 @@ const range = (s, e) => `${fmtT(s, true)} – ${fmtT(e)}`;
 const toHHMM = (m) => pad(Math.floor(m / 60) % 24) + ":" + pad(m % 60);
 const fromHHMM = (v) => { const [h, m] = v.split(":").map(Number); return h * 60 + m; };
 const cents = (v) => { const n = Math.round(v * 1000) / 10; return n % 1 === 0 ? n.toFixed(0) : n.toFixed(1); };
-const fp = (v) => cents(v) + "c";
-const money = (v) => "$" + v.toFixed(2);
-// Forgiving price parser: "30.8", "30.8c", "$0.308" all mean the same thing (dollars returned).
+// Currency comes from the integration settings: symbol for whole units ($, £, €), small unit for prices (c, p).
+const CUR = { code: "AUD", sym: "$", minor: "c" };
+function setCurrency(code) {
+  code = (code || "AUD").toUpperCase();
+  let sym = code;
+  try { sym = new Intl.NumberFormat(undefined, { style: "currency", currency: code, currencyDisplay: "narrowSymbol" }).formatToParts(0).find((x) => x.type === "currency").value; } catch (e) { /* unknown code: show it as typed */ }
+  CUR.code = code; CUR.sym = sym; CUR.minor = code === "GBP" ? "p" : "c";
+}
+const fp = (v) => cents(v) + CUR.minor;
+const money = (v) => CUR.sym + v.toFixed(2);
+// Forgiving price parser: "30.8", "30.8c" and "$0.308" all mean the same thing (whole currency units returned).
 function parsePrice(str) {
   const s = String(str).trim().toLowerCase().replace(/\s/g, "");
   if (!s) return null;
   const n = parseFloat(s.replace(/[^0-9.\-]/g, ""));
   if (isNaN(n) || n < 0) return null;
-  if (s.includes("$")) return n;
-  if (s.endsWith("c")) return n / 100;
+  if (s.includes("$") || s.includes(CUR.sym.toLowerCase())) return n;
+  if (s.endsWith(CUR.minor) || s.endsWith("c")) return n / 100;
   return n < 1 && s.startsWith("0.") ? n : n / 100;
 }
 const catVar = { free: "var(--t-free)", cheap: "var(--t-cheap)", std: "var(--t-std)", peak: "var(--t-peak)" };
@@ -196,7 +204,7 @@ class EnergyPlannerCard extends HTMLElement {
   disconnectedCallback() { clearInterval(this._t); clearInterval(this._poll); }
   async _load() {
     if (!this._hass) return;
-    try { this._plan = (await this._hass.callWS({ type: "energy_planner/get" })).plan; this._err = null; }
+    try { const r = await this._hass.callWS({ type: "energy_planner/get" }); setCurrency(r.currency); this._plan = r.plan; this._err = null; }
     catch (e) { this._err = "Energy Planner isn't set up yet."; }
     this._draw();
   }
@@ -230,7 +238,7 @@ class EnergyPlannerPanel extends HTMLElement {
   _menu() { const m = this.root.querySelector("ha-menu-button"); if (m) { m.hass = this._hass; m.narrow = this._narrow; } }
 
   async load() {
-    try { this.plan = (await this._hass.callWS({ type: "energy_planner/get" })).plan; this.err = null; }
+    try { const r = await this._hass.callWS({ type: "energy_planner/get" }); setCurrency(r.currency); this.plan = r.plan; this.err = null; }
     catch (e) { this.err = "Energy Planner isn't set up. Add the integration in Settings → Devices & services."; }
     this.build(); this.render();
   }
@@ -285,7 +293,7 @@ class EnergyPlannerPanel extends HTMLElement {
         ? `<div class="box clickable" data-open="bonus" style="margin-top:0"><div class="toggle-row"><span class="ic">${ic("star")}</span><div class="txt" style="flex:1">${esc(plan.bonus.name)} · ${money(plan.bonus.amount)}/day<small>Earned when you use almost no grid power ${fmtT(plan.bonus.start)}–${fmtT(plan.bonus.end)}</small></div><span class="chev" style="color:var(--disabled-text-color)">${ic("chev", "sm")}</span></div></div>`
         : `<div class="foot"><button class="linkbtn" data-open="bonus">+ Add a daily credit for using little grid power</button></div>`;
       h += plan.supply.on
-        ? `<div class="box clickable" data-open="supply"><div class="toggle-row"><span class="ic" style="color:var(--secondary-text-color)">${ic("tower")}</span><div class="txt" style="flex:1">Daily supply charge · ${cents(plan.supply.amount)}c/day<small>Fixed charge for being connected, whatever you use</small></div><span class="chev" style="color:var(--disabled-text-color)">${ic("chev", "sm")}</span></div></div>`
+        ? `<div class="box clickable" data-open="supply"><div class="toggle-row"><span class="ic" style="color:var(--secondary-text-color)">${ic("tower")}</span><div class="txt" style="flex:1">Daily supply charge · ${fp(plan.supply.amount)}/day<small>Fixed charge for being connected, whatever you use</small></div><span class="chev" style="color:var(--disabled-text-color)">${ic("chev", "sm")}</span></div></div>`
         : `<div class="foot"><button class="linkbtn" data-open="supply">+ Add a daily supply charge</button></div>`;
       h += `<div class="foot"><button class="linkbtn" data-act="split">${plan.split ? "Use the same prices every day" : "Prices different on weekends?"}</button></div>`;
     } else {
@@ -314,7 +322,7 @@ class EnergyPlannerPanel extends HTMLElement {
   /* ------------------------------------------------------------ sheets */
   closeSheet() { if (this.scrim) this.scrim.classList.remove("open"); this.D = null; }
   timeStep(k, v) { return `<div><div class="lbl">${k === "start" ? "From" : "Until"}</div><div class="tstep" data-k="${k}"><button type="button" data-d="-30" aria-label="30 minutes earlier">&minus;</button><input type="time" step="900" value="${toHHMM(v)}"><button type="button" data-d="30" aria-label="30 minutes later">+</button></div></div>`; }
-  moneyIn(k, label, v, unit = "c/kWh") { return `<div><div class="lbl">${label}</div><div class="minput"><input inputmode="decimal" data-k="${k}" value="${cents(v)}"><span>${unit}</span></div><div class="echo" data-echo="${k}"></div></div>`; }
+  moneyIn(k, label, v, unit = CUR.minor + "/kWh") { return `<div><div class="lbl">${label}</div><div class="minput"><input inputmode="decimal" data-k="${k}" value="${cents(v)}"><span>${unit}</span></div><div class="echo" data-echo="${k}"></div></div>`; }
   wireTimes(after) {
     this.sheet.querySelectorAll(".tstep").forEach((el) => {
       const k = el.dataset.k, inp = el.querySelector("input");
@@ -331,8 +339,8 @@ class EnergyPlannerPanel extends HTMLElement {
       const k = inp.dataset.k, echo = this.sheet.querySelector(`[data-echo="${k}"]`);
       const upd = () => {
         const v = parsePrice(inp.value);
-        if (v == null) { echo.textContent = "Try something like 30.8 or $0.308"; echo.classList.add("bad"); this.D._bad = true; }
-        else { this.D[k] = v; this.D._bad = false; echo.classList.remove("bad"); echo.textContent = perDay ? `= ${money(v)} per day` : `= $${v.toFixed(3)} per kWh`; }
+        if (v == null) { echo.textContent = `Try something like 30.8 or ${CUR.sym}0.308`; echo.classList.add("bad"); this.D._bad = true; }
+        else { this.D[k] = v; this.D._bad = false; echo.classList.remove("bad"); echo.textContent = perDay ? `= ${money(v)} per day` : `= ${CUR.sym}${v.toFixed(3)} per kWh`; }
         after();
       };
       inp.oninput = upd; upd();
@@ -399,9 +407,9 @@ class EnergyPlannerPanel extends HTMLElement {
   openSupply() {
     const D = (this.D = { amount: this.plan.supply.amount });
     this.show(`<div class="sh-head"><h2>Daily supply charge</h2></div><div class="sh-body">
-      <div>${this.moneyIn("amount", "You pay each day", D.amount, "c/day")}</div>
+      <div>${this.moneyIn("amount", "You pay each day", D.amount, CUR.minor + "/day")}</div>
       <div class="sentence" id="sent"></div></div>${this.actions(this.plan.supply.on)}`);
-    const after = () => (this.sheet.querySelector("#sent").innerHTML = `A fixed <b>${cents(D.amount)}c</b> each day (<b>${money(D.amount)}</b>) for being connected, whatever you use.`);
+    const after = () => (this.sheet.querySelector("#sent").innerHTML = `A fixed <b>${fp(D.amount)}</b> each day (<b>${money(D.amount)}</b>) for being connected, whatever you use.`);
     this.wireMoney(after, true); after();
     this.wireActions(() => { this.plan.supply = { on: true, amount: D.amount }; }, () => { this.plan.supply.on = false; });
   }

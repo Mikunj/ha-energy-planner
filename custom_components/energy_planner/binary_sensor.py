@@ -19,7 +19,7 @@ class FreePower(PlannerEntity, BinarySensorEntity):
     _attr_icon = "mdi:flash-circle"
 
     def __init__(self, planner, entry_id):
-        super().__init__(planner, entry_id, "free_power", "Free power")
+        super().__init__(planner, entry_id, "free_power", "free_power")
 
     @property
     def is_on(self) -> bool:
@@ -30,7 +30,7 @@ class CreditWindow(PlannerEntity, BinarySensorEntity):
     _attr_icon = "mdi:star-circle"
 
     def __init__(self, planner, entry_id):
-        super().__init__(planner, entry_id, "credit_window", "Credit window")
+        super().__init__(planner, entry_id, "credit_window", "credit_window")
 
     @property
     def is_on(self) -> bool:
