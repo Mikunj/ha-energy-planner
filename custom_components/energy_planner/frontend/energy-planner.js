@@ -453,21 +453,30 @@ input.rng:focus-visible::-moz-range-thumb { box-shadow:0 0 0 3px var(--card-back
 .tpl .btn { border:1px solid var(--divider-color); min-height:40px; }
 .tpl .btn.armed { color:var(--error-color); border-color:var(--error-color); }
 
-/* ---------- plans ---------- */
-.panel-top .name.pick { font:inherit; color:inherit; text-align:left; background:none; border:0; padding:0; cursor:pointer; border-radius:10px; }
-.panel-top .name.pick:hover .nm { color:var(--primary-color); }
-.panel-top .name .nm { font-size:22px; letter-spacing:-.01em; line-height:1.25; display:inline-flex; align-items:center; gap:6px; }
-.panel-top .name .chev { font-size:14px; color:var(--secondary-text-color); }
-.panel-top .name small { display:block; }
-.pls { display:grid; gap:6px; }
-.plrow { display:flex; align-items:center; justify-content:space-between; gap:12px; width:100%; min-height:52px; padding:8px 16px; border-radius:var(--pp-r-md); cursor:pointer; text-align:left;
-  background:var(--pp-surface); border:1px solid var(--pp-hair); color:var(--primary-text-color); font:inherit; }
-.plrow.cur { border-color:var(--primary-color); box-shadow:0 0 0 1px var(--primary-color); }
-.plrow .pn { font-weight:500; min-width:0; overflow:hidden; text-overflow:ellipsis; }
-.plrow .ps { font-size:12.5px; color:var(--secondary-text-color); white-space:nowrap; }
-.plrow .ps.on { color:var(--success-color); font-weight:500; }
-.sh-body .hint { font-size:12.5px; color:var(--secondary-text-color); line-height:1.45; }
-.plrow .ps { font-family:var(--code-font-family,ui-monospace,monospace); font-size:11.5px; }
+/* ---------- toolbar: plan picker, new, edit ---------- */
+.tbx { flex:1; min-width:0; display:flex; align-items:center; gap:2px; }
+.tb-sp { flex:1; }
+.tb-pick { position:relative; min-width:0; }
+.tb-cur { display:flex; align-items:center; gap:4px; max-width:100%; min-height:40px; padding:0 8px 0 10px; border:0; border-radius:10px; background:none; color:inherit; font:inherit; font-size:20px; font-weight:400; cursor:pointer; }
+.tb-cur:hover, .tb-cur[aria-expanded=true], .tb-btn:hover, .tb-btn[aria-expanded=true] { background:color-mix(in srgb, currentColor 10%, transparent); }
+.tb-nm { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.tb-chev { width:20px; height:20px; transform:rotate(90deg); opacity:.7; flex:none; transition:transform .15s; }
+.tb-cur[aria-expanded=true] .tb-chev { transform:rotate(-90deg); }
+.tb-btn { display:inline-flex; align-items:center; gap:6px; min-height:40px; min-width:40px; justify-content:center; padding:0 10px; border:0; border-radius:10px; background:none; color:inherit; font:inherit; font-size:14px; font-weight:500; cursor:pointer; flex:none; }
+@media (max-width:520px) { .tb-lbl { display:none; } .tb-cur { font-size:18px; } }
+.tb-menu { position:absolute; top:calc(100% + 6px); left:0; z-index:20; min-width:260px; max-width:min(360px, calc(100vw - 24px)); max-height:min(70vh, 480px); overflow:auto; padding:6px;
+  background:var(--card-background-color); color:var(--primary-text-color); border:1px solid var(--pp-hair-strong); border-radius:14px; box-shadow:var(--pp-shadow-2), 0 12px 32px rgba(0,0,0,.18); }
+.tb-menu.right { left:auto; right:0; }
+.tb-menu button { display:grid; grid-template-columns:1fr auto; grid-template-areas:"t ok" "s ok"; align-items:center; column-gap:10px; width:100%; text-align:left; padding:9px 12px; border:0; border-radius:10px; background:none; color:inherit; font:inherit; cursor:pointer; }
+.tb-menu button:hover, .tb-menu button:focus-visible { background:var(--pp-surface-2); outline:none; }
+.tb-menu button[aria-selected=true] .tm-t { color:var(--primary-color); font-weight:500; }
+.tm-t { grid-area:t; font-size:14.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.tm-s { grid-area:s; font-size:12px; color:var(--secondary-text-color); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.tm-s:empty { display:none; }
+.tm-ok { grid-area:ok; width:18px; height:18px; color:var(--primary-color); }
+.tb-menu .tm-add { display:flex; gap:8px; align-items:center; margin-top:4px; padding-top:10px; border-top:1px solid var(--pp-hair); border-radius:0 0 10px 10px; color:var(--primary-color); font-weight:500; }
+.sh-body .hint { font-size:12.5px; color:var(--secondary-text-color); line-height:1.5; }
+.sh-body .hint code { font-size:11.5px; word-break:break-all; }
 `;
 
 function openPanel() {
@@ -502,7 +511,7 @@ class EnergyPlannerPanel extends HTMLElement {
     try { r = await this._hass.callWS({ type: "energy_planner/get", ...(want ? { plan_id: want } : {}) }).catch(() => this._hass.callWS({ type: "energy_planner/get" })); }
     catch (e) { this.shadowRoot.innerHTML = `<style>${CSS}</style><div class="topbar"><ha-menu-button></ha-menu-button><h1>Energy Planner</h1></div><div class="err">Energy Planner isn't set up. Add the integration in Settings → Devices &amp; services.</div>`; this._menu(); return; }
     this.shadowRoot.innerHTML = `<style>${CSS}</style>
-      <div class="topbar"><ha-menu-button></ha-menu-button><h1>Energy Planner</h1></div>
+      <div class="topbar"><ha-menu-button></ha-menu-button><div class="tbx" id="tbx"></div></div>
       <div class="wrap"><div class="ha-card" id="app"></div></div>
       <div class="scrim" id="scrim"><div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="shTitle"></div></div>
       <div class="toast" id="toast" role="status" aria-live="polite"></div>`;
@@ -670,6 +679,7 @@ const xActive = (x, m, dt) => x.start != null && dayOk(x.days, dt) && inWin(m, x
 let plan = blankPlan(), tab = "prices", view = "wd", nowMin = 0, today = "wd", D = null, opener = null;
 let caps = {}, tz = null, savedJson = "", saveT = null, loaded = false;
 let plans = [], curId = null;
+const tbx = root.getElementById("tbx"); let menu = null;
 const app = root.getElementById("app"), scrim = root.getElementById("scrim"), sheet = root.getElementById("sheet");
 const LANES = {
   buy: { title: "Buying from the grid", sub: "“Usage” on your bill · what you pay", icon: "tower", c: "var(--t-peak)", add: "Add a price", unit: "per kWh" },
@@ -678,9 +688,8 @@ const LANES = {
 /* ================================================================ render */
 function _render() {
   const t = tab;
-  let h = `<div class="panel-top"><button class="name pick" data-open="plans" aria-haspopup="dialog" aria-label="Your plans: ${esc(plan.name)}"><span class="nm">${esc(plan.name)}<span class="chev" aria-hidden="true">▾</span></span><small>${planSummary()}</small></button>
-    <button class="icon-btn" data-open="name" aria-label="Rename plan">${ic("pencil")}</button></div>
-    <div class="tabs" role="tablist"><button role="tab" aria-selected="${t === "prices"}" data-act="tab-prices">Prices</button><button role="tab" aria-selected="${t === "battery"}" data-act="tab-battery">Battery</button></div>
+  renderTop();
+  let h = `<div class="tabs" role="tablist"><button role="tab" aria-selected="${t === "prices"}" data-act="tab-prices">Prices</button><button role="tab" aria-selected="${t === "battery"}" data-act="tab-battery">Battery</button></div>
     <div class="pane">`;
   h += t === "prices" ? pricesHTML() : batteryHTML();
   app.innerHTML = h + `</div>`;
@@ -1161,26 +1170,44 @@ async function flush() {
 async function doOp(type, data, msg) {
   try { await flush(); const r = await api.op(type, data); closeSheet(); apply(r, false); if (msg) toast(msg); }
   catch (e) { toast((e && e.message) || "That didn't work"); } }
-function openPlans() {
-  const ent = (x) => (x.entities && x.entities.buy ? x.entities.buy.replace(/_buy_price$/, "_…") : "");
-  show(`<div class="sh-head"><h2 id="shTitle">Your plans</h2></div><div class="sh-body">
-    <div class="pls" role="listbox" aria-label="Plans">${plans.map((x) => `<button class="plrow${x.id === curId ? " cur" : ""}" role="option" aria-selected="${x.id === curId}" data-pl="${x.id}"><span class="pn">${esc(x.name)}</span><span class="ps">${esc(ent(x))}</span></button>`).join("")}</div>
-    <div class="hint">Every plan has its own sensors, all working at the same time. Pick the plan's buy and sell price sensors in the Energy dashboard, a card or an automation.</div>
-    <div class="tpl"><div class="lbl">Add a plan</div><button class="btn" data-new="blank">A blank plan</button><button class="btn" data-new="globird_zerohero">GloBird ZeroHero example</button><button class="btn" data-new="copy">A copy of “${esc(plan.name)}”</button></div>
-    ${plans.length > 1 ? `<div class="tpl"><button class="btn danger" data-pl-act="del">Delete “${esc(plan.name)}”</button></div>` : ""}
-  </div><div class="sh-actions"><span class="spacer"></span><button class="btn fill" data-sh="cancel">Done</button></div>`, ".plrow.cur");
-  sheet.querySelector("[data-sh=cancel]").onclick = closeSheet;
-  sheet.querySelectorAll("[data-pl]").forEach((b) => (b.onclick = () => (b.dataset.pl === curId ? closeSheet() : doOp("get", { plan_id: b.dataset.pl }))));
-  sheet.querySelectorAll("[data-new]").forEach((b) => (b.onclick = () => { const k = b.dataset.new;
-    doOp("plan_create", k === "copy" ? { copy_from: curId } : { template: k }, "Plan added, with its own sensors"); }));
-  const del = sheet.querySelector("[data-pl-act=del]");
-  if (del) del.onclick = () => { if (!del.classList.contains("armed")) { del.classList.add("armed"); del.textContent = "Tap again to delete it and its sensors"; return; }
-    doOp("plan_delete", { plan_id: curId }, "Plan deleted"); }; }
+/* ---------- toolbar: plan picker, new plan, edit ---------- */
+const sensorOf = (x) => (x && x.entities && x.entities.buy) || "";
+function renderTop() {
+  if (!tbx) return;
+  const NEW = [["blank", "Blank plan", "Start from one price"], ["globird_zerohero", "GloBird ZeroHero example", "Peak, free and feed-in times filled in"], ["copy", `Copy of “${esc(plan.name)}”`, "Same prices, edit from there"]];
+  tbx.innerHTML = `<div class="tb-pick"><button class="tb-cur" data-tb="pick" aria-haspopup="listbox" aria-expanded="${menu === "pick"}" title="Switch plan"><span class="tb-nm">${esc(plan.name)}</span>${ic("chev", "tb-chev")}</button>
+      ${menu === "pick" ? `<div class="tb-menu" role="listbox" aria-label="Plans">${plans.map((x) => `<button role="option" aria-selected="${x.id === curId}" data-pl="${x.id}"><span class="tm-t">${esc(x.name)}</span><span class="tm-s">${esc(sensorOf(x))}</span>${x.id === curId ? ic("check", "tm-ok") : ""}</button>`).join("")}
+        <button class="tm-add" data-tb="new">${ic("plus", "sm")}New plan</button></div>` : ""}</div>
+    <span class="tb-sp"></span>
+    <div class="tb-pick"><button class="tb-btn" data-tb="new" aria-haspopup="menu" aria-expanded="${menu === "new"}" title="New plan">${ic("plus")}<span class="tb-lbl">New plan</span></button>
+      ${menu === "new" ? `<div class="tb-menu right" role="menu" aria-label="New plan">${NEW.map(([k, t, d]) => `<button role="menuitem" data-new="${k}"><span class="tm-t">${t}</span><span class="tm-s">${d}</span></button>`).join("")}</div>` : ""}</div>
+    <button class="tb-btn" data-open-name title="Edit plan" aria-label="Edit plan">${ic("pencil")}</button>`;
+}
+function setMenu(m) { menu = m; renderTop(); const f = tbx && tbx.querySelector(".tb-menu [aria-selected=true], .tb-menu button"); if (f) f.focus(); }
+if (tbx) {
+  tbx.addEventListener("click", (e) => {
+    const t = e.target.closest("[data-tb]"), pl = e.target.closest("[data-pl]"), nw = e.target.closest("[data-new]");
+    if (pl) { setMenu(null); if (pl.dataset.pl !== curId) doOp("get", { plan_id: pl.dataset.pl }); return; }
+    if (nw) { const k = nw.dataset.new; setMenu(null); return doOp("plan_create", k === "copy" ? { copy_from: curId } : { template: k }, "Plan added, with its own sensors"); }
+    if (e.target.closest("[data-open-name]")) { setMenu(null); opener = e.target.closest("button"); return openName(); }
+    if (t) return setMenu(menu === t.dataset.tb ? null : t.dataset.tb);
+  });
+  root.addEventListener("click", (e) => { if (menu && !e.composedPath().includes(tbx)) setMenu(null); });
+  document.addEventListener("click", (e) => { if (menu && !e.composedPath().includes(tbx)) setMenu(null); });
+  tbx.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && menu) { e.stopPropagation(); const m = menu; setMenu(null); const b = tbx.querySelector(`[data-tb=${m}]`); if (b) b.focus(); }
+    if ((e.key === "ArrowDown" || e.key === "ArrowUp") && menu) { e.preventDefault(); const it = [...tbx.querySelectorAll(".tb-menu button")], i = it.indexOf(root.activeElement); const n = it[(i + (e.key === "ArrowDown" ? 1 : -1) + it.length) % it.length]; if (n) n.focus(); }
+  });
+}
 
 function openName() {
   D = { name: plan.name };
-  show(`<div class="sh-head"><h2 id="shTitle">Plan name</h2></div><div class="sh-body"><div class="minput"><input id="pn" value="${esc(D.name)}" aria-label="Plan name"></div>
-    <div class="tpl"><div class="lbl">Or start again from</div><button class="btn" data-tpl="blank">A blank plan</button><button class="btn" data-tpl="zh">GloBird ZeroHero example</button></div></div>${actions(false)}`, "#pn");
+  const me = plans.find((x) => x.id === curId), ents = me && me.entities ? [me.entities.buy, me.entities.sell].filter(Boolean) : [];
+  show(`<div class="sh-head"><h2 id="shTitle">Edit plan</h2></div><div class="sh-body"><div><div class="lbl"><label for="pn">Name</label></div><div class="minput"><input id="pn" value="${esc(D.name)}"></div></div>
+    ${ents.length ? `<div class="hint">This plan's sensors: <code>${ents.map(esc).join("</code>, <code>")}</code>. Pick them in the Energy dashboard, a card or an automation.</div>` : ""}
+    <div class="tpl"><div class="lbl">Or start again from</div><button class="btn" data-tpl="blank">A blank plan</button><button class="btn" data-tpl="zh">GloBird ZeroHero example</button></div></div>${actions(plans.length > 1, "Delete plan")}`, "#pn");
+  const del = sheet.querySelector("[data-sh=delete]");
+  if (del) del.onclick = () => { if (!del.classList.contains("armed")) { del.classList.add("armed"); del.textContent = "Tap again: delete it and its sensors"; return; } doOp("plan_delete", { plan_id: curId }, "Plan deleted"); };
   sheet.querySelectorAll("[data-tpl]").forEach((b) => (b.onclick = () => {
     if (!b.classList.contains("armed")) { sheet.querySelectorAll("[data-tpl]").forEach((x) => { x.classList.remove("armed"); x.textContent = x.dataset.tpl === "zh" ? "GloBird ZeroHero example" : "A blank plan"; }); b.classList.add("armed"); b.textContent = "Tap again to replace this plan"; return; }
     const keep = plan.bat; plan = b.dataset.tpl === "zh" ? zeroHero() : blankPlan(); plan.bat = { ...plan.bat, connected: keep.connected, reserve: keep.reserve };
@@ -1292,7 +1319,6 @@ app.addEventListener("click", (e) => {
   if (k === "extra") return openExtra(id);
   if (k === "addextra") return openAddExtra();
   if (k === "name") return openName();
-  if (k === "plans") return openPlans();
   if (k === "batlocked") return toast('These follow your prices. Tap "Customise these times" to change them.');
   if (k === "bat") return openBat(id);
   if (k === "addbat") return o.dataset.s != null ? openAddBat(+o.dataset.s, +o.dataset.e) : openAddBat();

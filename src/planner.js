@@ -35,7 +35,7 @@ class EnergyPlannerPanel extends HTMLElement {
     try { r = await this._hass.callWS({ type: "energy_planner/get", ...(want ? { plan_id: want } : {}) }).catch(() => this._hass.callWS({ type: "energy_planner/get" })); }
     catch (e) { this.shadowRoot.innerHTML = `<style>${CSS}</style><div class="topbar"><ha-menu-button></ha-menu-button><h1>Energy Planner</h1></div><div class="err">Energy Planner isn't set up. Add the integration in Settings → Devices &amp; services.</div>`; this._menu(); return; }
     this.shadowRoot.innerHTML = `<style>${CSS}</style>
-      <div class="topbar"><ha-menu-button></ha-menu-button><h1>Energy Planner</h1></div>
+      <div class="topbar"><ha-menu-button></ha-menu-button><div class="tbx" id="tbx"></div></div>
       <div class="wrap"><div class="ha-card" id="app"></div></div>
       <div class="scrim" id="scrim"><div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="shTitle"></div></div>
       <div class="toast" id="toast" role="status" aria-live="polite"></div>`;

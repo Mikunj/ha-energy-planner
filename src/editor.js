@@ -108,6 +108,7 @@ const xActive = (x, m, dt) => x.start != null && dayOk(x.days, dt) && inWin(m, x
 let plan = blankPlan(), tab = "prices", view = "wd", nowMin = 0, today = "wd", D = null, opener = null;
 let caps = {}, tz = null, savedJson = "", saveT = null, loaded = false;
 let plans = [], curId = null;
+const tbx = root.getElementById("tbx"); let menu = null;
 const app = root.getElementById("app"), scrim = root.getElementById("scrim"), sheet = root.getElementById("sheet");
 const LANES = {
   buy: { title: "Buying from the grid", sub: "“Usage” on your bill · what you pay", icon: "tower", c: "var(--t-peak)", add: "Add a price", unit: "per kWh" },
@@ -116,9 +117,8 @@ const LANES = {
 /* ================================================================ render */
 function _render() {
   const t = tab;
-  let h = `<div class="panel-top"><button class="name pick" data-open="plans" aria-haspopup="dialog" aria-label="Your plans: ${esc(plan.name)}"><span class="nm">${esc(plan.name)}<span class="chev" aria-hidden="true">▾</span></span><small>${planSummary()}</small></button>
-    <button class="icon-btn" data-open="name" aria-label="Rename plan">${ic("pencil")}</button></div>
-    <div class="tabs" role="tablist"><button role="tab" aria-selected="${t === "prices"}" data-act="tab-prices">Prices</button><button role="tab" aria-selected="${t === "battery"}" data-act="tab-battery">Battery</button></div>
+  renderTop();
+  let h = `<div class="tabs" role="tablist"><button role="tab" aria-selected="${t === "prices"}" data-act="tab-prices">Prices</button><button role="tab" aria-selected="${t === "battery"}" data-act="tab-battery">Battery</button></div>
     <div class="pane">`;
   h += t === "prices" ? pricesHTML() : batteryHTML();
   app.innerHTML = h + `</div>`;
@@ -599,26 +599,44 @@ async function flush() {
 async function doOp(type, data, msg) {
   try { await flush(); const r = await api.op(type, data); closeSheet(); apply(r, false); if (msg) toast(msg); }
   catch (e) { toast((e && e.message) || "That didn't work"); } }
-function openPlans() {
-  const ent = (x) => (x.entities && x.entities.buy ? x.entities.buy.replace(/_buy_price$/, "_…") : "");
-  show(`<div class="sh-head"><h2 id="shTitle">Your plans</h2></div><div class="sh-body">
-    <div class="pls" role="listbox" aria-label="Plans">${plans.map((x) => `<button class="plrow${x.id === curId ? " cur" : ""}" role="option" aria-selected="${x.id === curId}" data-pl="${x.id}"><span class="pn">${esc(x.name)}</span><span class="ps">${esc(ent(x))}</span></button>`).join("")}</div>
-    <div class="hint">Every plan has its own sensors, all working at the same time. Pick the plan's buy and sell price sensors in the Energy dashboard, a card or an automation.</div>
-    <div class="tpl"><div class="lbl">Add a plan</div><button class="btn" data-new="blank">A blank plan</button><button class="btn" data-new="globird_zerohero">GloBird ZeroHero example</button><button class="btn" data-new="copy">A copy of “${esc(plan.name)}”</button></div>
-    ${plans.length > 1 ? `<div class="tpl"><button class="btn danger" data-pl-act="del">Delete “${esc(plan.name)}”</button></div>` : ""}
-  </div><div class="sh-actions"><span class="spacer"></span><button class="btn fill" data-sh="cancel">Done</button></div>`, ".plrow.cur");
-  sheet.querySelector("[data-sh=cancel]").onclick = closeSheet;
-  sheet.querySelectorAll("[data-pl]").forEach((b) => (b.onclick = () => (b.dataset.pl === curId ? closeSheet() : doOp("get", { plan_id: b.dataset.pl }))));
-  sheet.querySelectorAll("[data-new]").forEach((b) => (b.onclick = () => { const k = b.dataset.new;
-    doOp("plan_create", k === "copy" ? { copy_from: curId } : { template: k }, "Plan added, with its own sensors"); }));
-  const del = sheet.querySelector("[data-pl-act=del]");
-  if (del) del.onclick = () => { if (!del.classList.contains("armed")) { del.classList.add("armed"); del.textContent = "Tap again to delete it and its sensors"; return; }
-    doOp("plan_delete", { plan_id: curId }, "Plan deleted"); }; }
+/* ---------- toolbar: plan picker, new plan, edit ---------- */
+const sensorOf = (x) => (x && x.entities && x.entities.buy) || "";
+function renderTop() {
+  if (!tbx) return;
+  const NEW = [["blank", "Blank plan", "Start from one price"], ["globird_zerohero", "GloBird ZeroHero example", "Peak, free and feed-in times filled in"], ["copy", `Copy of “${esc(plan.name)}”`, "Same prices, edit from there"]];
+  tbx.innerHTML = `<div class="tb-pick"><button class="tb-cur" data-tb="pick" aria-haspopup="listbox" aria-expanded="${menu === "pick"}" title="Switch plan"><span class="tb-nm">${esc(plan.name)}</span>${ic("chev", "tb-chev")}</button>
+      ${menu === "pick" ? `<div class="tb-menu" role="listbox" aria-label="Plans">${plans.map((x) => `<button role="option" aria-selected="${x.id === curId}" data-pl="${x.id}"><span class="tm-t">${esc(x.name)}</span><span class="tm-s">${esc(sensorOf(x))}</span>${x.id === curId ? ic("check", "tm-ok") : ""}</button>`).join("")}
+        <button class="tm-add" data-tb="new">${ic("plus", "sm")}New plan</button></div>` : ""}</div>
+    <span class="tb-sp"></span>
+    <div class="tb-pick"><button class="tb-btn" data-tb="new" aria-haspopup="menu" aria-expanded="${menu === "new"}" title="New plan">${ic("plus")}<span class="tb-lbl">New plan</span></button>
+      ${menu === "new" ? `<div class="tb-menu right" role="menu" aria-label="New plan">${NEW.map(([k, t, d]) => `<button role="menuitem" data-new="${k}"><span class="tm-t">${t}</span><span class="tm-s">${d}</span></button>`).join("")}</div>` : ""}</div>
+    <button class="tb-btn" data-open-name title="Edit plan" aria-label="Edit plan">${ic("pencil")}</button>`;
+}
+function setMenu(m) { menu = m; renderTop(); const f = tbx && tbx.querySelector(".tb-menu [aria-selected=true], .tb-menu button"); if (f) f.focus(); }
+if (tbx) {
+  tbx.addEventListener("click", (e) => {
+    const t = e.target.closest("[data-tb]"), pl = e.target.closest("[data-pl]"), nw = e.target.closest("[data-new]");
+    if (pl) { setMenu(null); if (pl.dataset.pl !== curId) doOp("get", { plan_id: pl.dataset.pl }); return; }
+    if (nw) { const k = nw.dataset.new; setMenu(null); return doOp("plan_create", k === "copy" ? { copy_from: curId } : { template: k }, "Plan added, with its own sensors"); }
+    if (e.target.closest("[data-open-name]")) { setMenu(null); opener = e.target.closest("button"); return openName(); }
+    if (t) return setMenu(menu === t.dataset.tb ? null : t.dataset.tb);
+  });
+  root.addEventListener("click", (e) => { if (menu && !e.composedPath().includes(tbx)) setMenu(null); });
+  document.addEventListener("click", (e) => { if (menu && !e.composedPath().includes(tbx)) setMenu(null); });
+  tbx.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && menu) { e.stopPropagation(); const m = menu; setMenu(null); const b = tbx.querySelector(`[data-tb=${m}]`); if (b) b.focus(); }
+    if ((e.key === "ArrowDown" || e.key === "ArrowUp") && menu) { e.preventDefault(); const it = [...tbx.querySelectorAll(".tb-menu button")], i = it.indexOf(root.activeElement); const n = it[(i + (e.key === "ArrowDown" ? 1 : -1) + it.length) % it.length]; if (n) n.focus(); }
+  });
+}
 
 function openName() {
   D = { name: plan.name };
-  show(`<div class="sh-head"><h2 id="shTitle">Plan name</h2></div><div class="sh-body"><div class="minput"><input id="pn" value="${esc(D.name)}" aria-label="Plan name"></div>
-    <div class="tpl"><div class="lbl">Or start again from</div><button class="btn" data-tpl="blank">A blank plan</button><button class="btn" data-tpl="zh">GloBird ZeroHero example</button></div></div>${actions(false)}`, "#pn");
+  const me = plans.find((x) => x.id === curId), ents = me && me.entities ? [me.entities.buy, me.entities.sell].filter(Boolean) : [];
+  show(`<div class="sh-head"><h2 id="shTitle">Edit plan</h2></div><div class="sh-body"><div><div class="lbl"><label for="pn">Name</label></div><div class="minput"><input id="pn" value="${esc(D.name)}"></div></div>
+    ${ents.length ? `<div class="hint">This plan's sensors: <code>${ents.map(esc).join("</code>, <code>")}</code>. Pick them in the Energy dashboard, a card or an automation.</div>` : ""}
+    <div class="tpl"><div class="lbl">Or start again from</div><button class="btn" data-tpl="blank">A blank plan</button><button class="btn" data-tpl="zh">GloBird ZeroHero example</button></div></div>${actions(plans.length > 1, "Delete plan")}`, "#pn");
+  const del = sheet.querySelector("[data-sh=delete]");
+  if (del) del.onclick = () => { if (!del.classList.contains("armed")) { del.classList.add("armed"); del.textContent = "Tap again: delete it and its sensors"; return; } doOp("plan_delete", { plan_id: curId }, "Plan deleted"); };
   sheet.querySelectorAll("[data-tpl]").forEach((b) => (b.onclick = () => {
     if (!b.classList.contains("armed")) { sheet.querySelectorAll("[data-tpl]").forEach((x) => { x.classList.remove("armed"); x.textContent = x.dataset.tpl === "zh" ? "GloBird ZeroHero example" : "A blank plan"; }); b.classList.add("armed"); b.textContent = "Tap again to replace this plan"; return; }
     const keep = plan.bat; plan = b.dataset.tpl === "zh" ? zeroHero() : blankPlan(); plan.bat = { ...plan.bat, connected: keep.connected, reserve: keep.reserve };
@@ -730,7 +748,6 @@ app.addEventListener("click", (e) => {
   if (k === "extra") return openExtra(id);
   if (k === "addextra") return openAddExtra();
   if (k === "name") return openName();
-  if (k === "plans") return openPlans();
   if (k === "batlocked") return toast('These follow your prices. Tap "Customise these times" to change them.');
   if (k === "bat") return openBat(id);
   if (k === "addbat") return o.dataset.s != null ? openAddBat(+o.dataset.s, +o.dataset.e) : openAddBat();
